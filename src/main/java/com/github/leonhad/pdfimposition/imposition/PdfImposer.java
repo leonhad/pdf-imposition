@@ -1,0 +1,362 @@
+package com.github.leonhad.pdfimposition.imposition;
+
+import java.awt.Color;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Rectangle2D;
+import java.io.IOException;
+
+import org.apache.pdfbox.multipdf.LayerUtility;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
+import org.apache.pdfbox.util.Matrix;
+
+public final class PdfImposer {
+	private static final int PAGES_PER_SECTION = 4;
+
+	private PdfImposer() {
+	}
+
+	public static PDDocument createTwoUpDocument(PDDocument sourceDocument) throws IOException {
+		if (sourceDocument == null || sourceDocument.getNumberOfPages() == 0) {
+			throw new IllegalArgumentException("The source PDF must contain at least one page.");
+		}
+
+		PDDocument outputDocument = new PDDocument();
+		try {
+			LayerUtility layerUtility = new LayerUtility(outputDocument);
+			for (int firstPageIndex = 0; firstPageIndex < sourceDocument.getNumberOfPages(); firstPageIndex += 2) {
+				PageForm firstPage = importPage(sourceDocument, layerUtility, firstPageIndex);
+				PageForm secondPage = firstPageIndex + 1 < sourceDocument.getNumberOfPages()
+						? importPage(sourceDocument, layerUtility, firstPageIndex + 1) : null;
+
+				double sheetWidth = Math.max(longSide(firstPage.bounds),
+						secondPage == null ? 0 : longSide(secondPage.bounds));
+				double sheetHeight = Math.max(shortSide(firstPage.bounds),
+						secondPage == null ? 0 : shortSide(secondPage.bounds));
+				PDPage outputPage = new PDPage(new PDRectangle((float) sheetWidth, (float) sheetHeight));
+				outputDocument.addPage(outputPage);
+
+				try (PDPageContentStream contentStream = new PDPageContentStream(outputDocument, outputPage)) {
+					drawPage(contentStream, firstPage, 0, sheetWidth / 2, sheetHeight);
+					if (secondPage != null) {
+						drawPage(contentStream, secondPage, sheetWidth / 2, sheetWidth / 2, sheetHeight);
+					}
+				}
+			}
+			return outputDocument;
+		} catch (IOException | RuntimeException e) {
+			try {
+				outputDocument.close();
+			} catch (IOException closeFailure) {
+				e.addSuppressed(closeFailure);
+			}
+			throw e;
+		}
+	}
+
+	public static PDDocument createImposedDocument(PDDocument sourceDocument, ImpositionSettings settings)
+			throws IOException {
+		if (sourceDocument == null || sourceDocument.getNumberOfPages() == 0) {
+			throw new IllegalArgumentException("The source PDF must contain at least one page.");
+		}
+		if (settings == null) {
+			throw new IllegalArgumentException("Imposition settings are required.");
+		}
+
+		PDDocument outputDocument = new PDDocument();
+		try {
+			LayerUtility layerUtility = new LayerUtility(outputDocument);
+			int pagesPerSide = settings.getPagesPerSheet();
+			int sectionsPerSheet = ImpositionLayout.getSectionCount(pagesPerSide);
+			int sectionsPerFolio = settings.getFolioSections();
+			int pagesPerFolio = PAGES_PER_SECTION * sectionsPerFolio;
+			int sheetsPerFolio = (sectionsPerFolio + sectionsPerSheet - 1) / sectionsPerSheet;
+			int folioCount = (sourceDocument.getNumberOfPages() + pagesPerFolio - 1) / pagesPerFolio;
+			int lastFolioStart = (folioCount - 1) * pagesPerFolio;
+			int lastFolioSheets = getFolioSheetCount(sourceDocument.getNumberOfPages(), lastFolioStart,
+					sectionsPerSheet, sectionsPerFolio);
+			int sheetCount = (folioCount - 1) * sheetsPerFolio + lastFolioSheets;
+			double sheetWidth = Math.max(settings.getSheetWidth(), settings.getSheetHeight());
+			double sheetHeight = Math.min(settings.getSheetWidth(), settings.getSheetHeight());
+			Rectangle2D.Double layoutArea = getLayoutArea(settings, sheetWidth, sheetHeight);
+			PageForm samplePage = importPage(sourceDocument, layerUtility, 0);
+			int[] grid = ImpositionLayout.getStandardGrid(pagesPerSide);
+			double cellWidth = layoutArea.width / grid[0];
+			double cellHeight = layoutArea.height / grid[1];
+			double bleed = settings.isBleedEnabled() ? settings.getBleed() : 0;
+
+			for (int outputPageIndex = 0; outputPageIndex < sheetCount * 2; outputPageIndex++) {
+				PDPage outputPage = new PDPage(new PDRectangle((float) sheetWidth, (float) sheetHeight));
+				outputDocument.addPage(outputPage);
+				int paperSheet = outputPageIndex / 2;
+				int side = outputPageIndex % 2;
+				int sheetInFolio = paperSheet % sheetsPerFolio;
+				int folioStart = paperSheet / sheetsPerFolio * pagesPerFolio;
+
+				try (PDPageContentStream contentStream = new PDPageContentStream(outputDocument, outputPage)) {
+					for (int slot = 0; slot < pagesPerSide; slot++) {
+						int sectionOnSheet = ImpositionLayout.getSectionIndex(pagesPerSide, grid[0], grid[1], slot);
+						int slotInSection = ImpositionLayout.getSectionSlot(pagesPerSide, grid[0], grid[1], slot);
+						int sectionInFolio = sheetInFolio * sectionsPerSheet + sectionOnSheet;
+						if (sectionInFolio >= sectionsPerFolio) {
+							continue;
+						}
+						int sectionStart = folioStart + sectionInFolio * PAGES_PER_SECTION;
+						int sourcePageIndex = ImpositionLayout.getSectionPageIndex(sectionStart, PAGES_PER_SECTION,
+								pagesPerSide, sectionOnSheet, 0, side, slotInSection);
+						if (sourcePageIndex < 0 || sourcePageIndex >= sourceDocument.getNumberOfPages()) {
+							continue;
+						}
+						PageForm pageForm = sourcePageIndex == 0
+								? samplePage : importPage(sourceDocument, layerUtility, sourcePageIndex);
+						boolean rotatePage = pagesPerSide == 4
+								&& pageForm.bounds.getHeight() > pageForm.bounds.getWidth();
+						double pageWidth = rotatePage ? pageForm.bounds.getHeight() : pageForm.bounds.getWidth();
+						double pageHeight = rotatePage ? pageForm.bounds.getWidth() : pageForm.bounds.getHeight();
+						int column = slot % grid[0];
+						int row = slot / grid[0];
+						double cellX = layoutArea.x + column * cellWidth;
+						double cellY = sheetHeight - layoutArea.y - (row + 1) * cellHeight;
+						double trimWidth = cellWidth - 2 * bleed;
+						double trimHeight = cellHeight - 2 * bleed;
+						if (trimWidth <= 0 || trimHeight <= 0) {
+							throw new IOException("Bleed is too large for the selected sheet and page count.");
+						}
+						double scale = Math.min(trimWidth / pageWidth, trimHeight / pageHeight);
+						if (bleed > 0) {
+							expandFormForBleed(pageForm, bleed / scale);
+						}
+						double x = cellX + bleed + (trimWidth - pageWidth * scale) / 2
+								- (rotatePage ? 0 : pageForm.bounds.getMinX() * scale);
+						double y = cellY + bleed + (trimHeight - pageHeight * scale) / 2
+								- (rotatePage ? 0 : pageForm.bounds.getMinY() * scale);
+						if (settings.isCreepCompensation()) {
+							double creep = settings.getCreepPerSheet() * sheetInFolio;
+							x += column < grid[0] / 2.0 ? -creep : creep;
+						}
+						drawImposedPage(contentStream, pageForm, cellX, cellY, cellWidth, cellHeight,
+								x, y, scale, side == 1 && settings.isInvertedBack(), rotatePage);
+					}
+					if (settings.isFoldingGuides()) {
+						drawFoldingGuides(contentStream, layoutArea, grid[0], grid[1], sheetHeight);
+					}
+					if (settings.isRegistrationMarks()) {
+						drawRegistrationMarks(contentStream, settings, sheetWidth, sheetHeight);
+						drawColorBars(contentStream, settings, sheetWidth, sheetHeight);
+					}
+				}
+			}
+			return outputDocument;
+		} catch (IOException | RuntimeException e) {
+			try {
+				outputDocument.close();
+			} catch (IOException closeFailure) {
+				e.addSuppressed(closeFailure);
+			}
+			throw e;
+		}
+	}
+
+	private static int getFolioSheetCount(int sourcePageCount, int folioStart, int sectionsPerSheet,
+			int sectionsPerFolio) {
+		int pagesInFolio = Math.max(0,
+				Math.min(PAGES_PER_SECTION * sectionsPerFolio, sourcePageCount - folioStart));
+		int sectionsInFolio = (pagesInFolio + PAGES_PER_SECTION - 1) / PAGES_PER_SECTION;
+		return (sectionsInFolio + sectionsPerSheet - 1) / sectionsPerSheet;
+	}
+
+	private static Rectangle2D.Double getLayoutArea(ImpositionSettings settings, double sheetWidth,
+			double sheetHeight) throws IOException {
+		double markBand = settings.isRegistrationMarks() ? 24 : 0;
+		double left = settings.getMarginLeft() + markBand;
+		double right = settings.getMarginRight() + markBand;
+		double bottom = settings.getMarginBottom() + markBand;
+		double top = settings.getMarginTop() + markBand;
+		if (settings.isGripperEnabled()) {
+			switch (settings.getGripperEdge()) {
+				case TOP:
+				top += settings.getGripperWidth();
+					break;
+				case RIGHT:
+				right += settings.getGripperWidth();
+					break;
+				case BOTTOM:
+				bottom += settings.getGripperWidth();
+					break;
+				case LEFT:
+				left += settings.getGripperWidth();
+					break;
+				default:
+					throw new IllegalStateException("Unsupported gripper edge.");
+			}
+		}
+		double width = sheetWidth - left - right;
+		double height = sheetHeight - top - bottom;
+		if (width <= 0 || height <= 0) {
+			throw new IOException("Margins and gripper leave no printable area on the selected sheet.");
+		}
+		return new Rectangle2D.Double(left, bottom, width, height);
+	}
+
+	private static void expandFormForBleed(PageForm pageForm, double amount) {
+		PDRectangle box = pageForm.sourceBox;
+		pageForm.form.setBBox(new PDRectangle((float) (box.getLowerLeftX() - amount),
+				(float) (box.getLowerLeftY() - amount), (float) (box.getWidth() + amount * 2),
+				(float) (box.getHeight() + amount * 2)));
+	}
+
+	private static void drawImposedPage(PDPageContentStream contentStream, PageForm pageForm,
+			double cellX, double cellY, double cellWidth, double cellHeight,
+			double x, double y, double scale, boolean inverted, boolean rotatePage) throws IOException {
+		AffineTransform transform = new AffineTransform();
+		transform.translate(x, y);
+		transform.scale(scale, scale);
+		if (rotatePage) {
+			transform.translate(pageForm.bounds.getMaxY(), -pageForm.bounds.getMinX());
+			transform.rotate(Math.PI / 2);
+		}
+		if (inverted) {
+			AffineTransform rotation = new AffineTransform();
+			rotation.translate(cellX + cellWidth / 2, cellY + cellHeight / 2);
+			rotation.rotate(Math.PI);
+			rotation.translate(-(cellX + cellWidth / 2), -(cellY + cellHeight / 2));
+			rotation.concatenate(transform);
+			transform = rotation;
+		}
+
+		contentStream.saveGraphicsState();
+		contentStream.addRect((float) cellX, (float) cellY, (float) cellWidth, (float) cellHeight);
+		contentStream.clip();
+		contentStream.transform(new Matrix(transform));
+		contentStream.drawForm(pageForm.form);
+		contentStream.restoreGraphicsState();
+	}
+
+	private static void drawFoldingGuides(PDPageContentStream contentStream, Rectangle2D area,
+			int columns, int rows, double sheetHeight) throws IOException {
+		contentStream.setStrokingColor(new Color(120, 120, 120));
+		contentStream.setLineWidth(0.35f);
+		for (int column = 1; column < columns; column++) {
+			double x = area.getX() + area.getWidth() * column / columns;
+			contentStream.moveTo((float) x, (float) (sheetHeight - area.getY() - area.getHeight()));
+			contentStream.lineTo((float) x, (float) (sheetHeight - area.getY()));
+			contentStream.stroke();
+		}
+		for (int row = 1; row < rows; row++) {
+			double y = sheetHeight - area.getY() - area.getHeight() * row / rows;
+			contentStream.moveTo((float) area.getX(), (float) y);
+			contentStream.lineTo((float) (area.getX() + area.getWidth()), (float) y);
+			contentStream.stroke();
+		}
+	}
+
+	private static void drawRegistrationMarks(PDPageContentStream contentStream, ImpositionSettings settings,
+			double sheetWidth, double sheetHeight) throws IOException {
+		double band = 24;
+		double insetX = settings.getMarginLeft() + band / 2;
+		double rightX = sheetWidth - settings.getMarginRight() - band / 2;
+		double bottomY = settings.getMarginBottom() + band / 2;
+		double topY = sheetHeight - settings.getMarginTop() - band / 2;
+		contentStream.setStrokingColor(Color.BLACK);
+		contentStream.setLineWidth(0.5f);
+		ImpositionSettings.GripperEdge edge = settings.getGripperEdge();
+		if (!settings.isGripperEnabled() || (edge != ImpositionSettings.GripperEdge.LEFT
+				&& edge != ImpositionSettings.GripperEdge.BOTTOM)) {
+			drawRegistrationCross(contentStream, insetX, bottomY);
+		}
+		if (!settings.isGripperEnabled() || (edge != ImpositionSettings.GripperEdge.LEFT
+				&& edge != ImpositionSettings.GripperEdge.TOP)) {
+			drawRegistrationCross(contentStream, insetX, topY);
+		}
+		if (!settings.isGripperEnabled() || (edge != ImpositionSettings.GripperEdge.RIGHT
+				&& edge != ImpositionSettings.GripperEdge.BOTTOM)) {
+			drawRegistrationCross(contentStream, rightX, bottomY);
+		}
+		if (!settings.isGripperEnabled() || (edge != ImpositionSettings.GripperEdge.RIGHT
+				&& edge != ImpositionSettings.GripperEdge.TOP)) {
+			drawRegistrationCross(contentStream, rightX, topY);
+		}
+	}
+
+	private static void drawRegistrationCross(PDPageContentStream contentStream, double x, double y)
+			throws IOException {
+		contentStream.moveTo((float) (x - 4), (float) y);
+		contentStream.lineTo((float) (x + 4), (float) y);
+		contentStream.moveTo((float) x, (float) (y - 4));
+		contentStream.lineTo((float) x, (float) (y + 4));
+		contentStream.stroke();
+	}
+
+	private static void drawColorBars(PDPageContentStream contentStream, ImpositionSettings settings,
+			double sheetWidth, double sheetHeight) throws IOException {
+		double y = settings.getGripperEdge() == ImpositionSettings.GripperEdge.BOTTOM
+				&& settings.isGripperEnabled()
+				? sheetHeight - settings.getMarginTop() - 13 : settings.getMarginBottom() + 5;
+		double x = sheetWidth / 2 - 28;
+		Color[] colors = {Color.CYAN, Color.MAGENTA, Color.YELLOW, Color.BLACK};
+		for (Color color : colors) {
+			contentStream.setNonStrokingColor(color);
+			contentStream.addRect((float) x, (float) y, 14, 8);
+			contentStream.fill();
+			x += 14;
+		}
+	}
+
+	private static PageForm importPage(PDDocument sourceDocument, LayerUtility layerUtility, int pageIndex)
+			throws IOException {
+		PDFormXObject form = layerUtility.importPageAsForm(sourceDocument, pageIndex);
+		PDRectangle box = form.getBBox();
+		Rectangle2D bounds = new Rectangle2D.Double(box.getLowerLeftX(), box.getLowerLeftY(),
+				box.getWidth(), box.getHeight());
+		Matrix formMatrix = form.getMatrix();
+		if (formMatrix != null) {
+			AffineTransform transform = formMatrix.createAffineTransform();
+			bounds = transform.createTransformedShape(bounds).getBounds2D();
+		}
+		if (bounds.getWidth() <= 0 || bounds.getHeight() <= 0
+				|| !Double.isFinite(bounds.getWidth()) || !Double.isFinite(bounds.getHeight())) {
+			throw new IOException("Page " + (pageIndex + 1) + " has invalid dimensions.");
+		}
+		return new PageForm(form, bounds, box);
+	}
+
+	private static void drawPage(PDPageContentStream contentStream, PageForm pageForm, double slotX,
+			double slotWidth, double sheetHeight) throws IOException {
+		double scale = Math.min(slotWidth / pageForm.bounds.getWidth(), sheetHeight / pageForm.bounds.getHeight());
+		double x = slotX + (slotWidth - pageForm.bounds.getWidth() * scale) / 2
+				- pageForm.bounds.getMinX() * scale;
+		double y = (sheetHeight - pageForm.bounds.getHeight() * scale) / 2
+				- pageForm.bounds.getMinY() * scale;
+		AffineTransform transform = new AffineTransform();
+		transform.translate(x, y);
+		transform.scale(scale, scale);
+
+		contentStream.saveGraphicsState();
+		contentStream.transform(new Matrix(transform));
+		contentStream.drawForm(pageForm.form);
+		contentStream.restoreGraphicsState();
+	}
+
+	private static double longSide(Rectangle2D bounds) {
+		return Math.max(bounds.getWidth(), bounds.getHeight());
+	}
+
+	private static double shortSide(Rectangle2D bounds) {
+		return Math.min(bounds.getWidth(), bounds.getHeight());
+	}
+
+	private static class PageForm {
+		private final PDFormXObject form;
+		private final Rectangle2D bounds;
+		private final PDRectangle sourceBox;
+
+		private PageForm(PDFormXObject form, Rectangle2D bounds, PDRectangle sourceBox) {
+			this.form = form;
+			this.bounds = bounds;
+			this.sourceBox = sourceBox;
+		}
+	}
+}

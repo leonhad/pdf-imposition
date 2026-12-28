@@ -1,12 +1,19 @@
 package com.github.leonhad.pdfimposition.forms;
 
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridLayout;
+import java.awt.RenderingHints;
 import java.awt.Rectangle;
 import java.awt.event.MouseWheelEvent;
+import java.awt.event.KeyEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.File;
@@ -22,8 +29,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.logging.Level;
 
+import javax.swing.Action;
 import javax.swing.BorderFactory;
+import javax.swing.ButtonGroup;
 import javax.swing.BoxLayout;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JFileChooser;
@@ -31,7 +42,13 @@ import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
+import javax.swing.JSpinner;
+import javax.swing.JComponent;
+import javax.swing.JTabbedPane;
+import javax.swing.KeyStroke;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
@@ -42,7 +59,9 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.PDFRenderer;
-import com.github.leonhad.pdfimposition.PdfImposer;
+import com.github.leonhad.pdfimposition.imposition.ImpositionLayout;
+import com.github.leonhad.pdfimposition.imposition.ImpositionSettings;
+import com.github.leonhad.pdfimposition.imposition.PdfImposer;
 
 @Log
 public class MainForm extends JFrame {
@@ -54,11 +73,13 @@ public class MainForm extends JFrame {
 	private final JScrollPane pageScrollPane = new JScrollPane(pagesView);
 	private final List<JLabel> pageViews = new ArrayList<>();
 	private final Map<Integer, Integer> renderingPages = new HashMap<>();
+
 	private final ExecutorService renderExecutor = Executors.newSingleThreadExecutor(runnable -> {
 		Thread thread = new Thread(runnable, "pdf-page-renderer");
 		thread.setDaemon(true);
 		return thread;
 	});
+
 	private final JLabel pageNumber = new JLabel("No PDF loaded");
 	private final JLabel zoomPercentage = new JLabel("100%");
 	private final JButton previousButton = new JButton("Previous");
@@ -66,13 +87,38 @@ public class MainForm extends JFrame {
 	private final JButton zoomOutButton = new JButton("-");
 	private final JButton zoomInButton = new JButton("+");
 	private final JButton fitPageButton = new JButton("Fit page");
-	private final JButton saveTwoUpButton = new JButton("Save 2-up PDF");
+	private final JButton saveImposedButton = new JButton("Save imposed PDF");
+	private final JComboBox<PaperSizeChoice> paperSize = new JComboBox<>(PaperSizeChoice.choices());
+	private final JSpinner customWidthMm = new JSpinner(new SpinnerNumberModel(defaultPaperWidthMm(), 50.0, 2000.0, 1.0));
+	private final JSpinner customHeightMm = new JSpinner(new SpinnerNumberModel(defaultPaperHeightMm(), 50.0, 2000.0, 1.0));
+	private final JSpinner marginTopMm = millimeterSpinner(0);
+	private final JSpinner marginRightMm = millimeterSpinner(0);
+	private final JSpinner marginBottomMm = millimeterSpinner(0);
+	private final JSpinner marginLeftMm = millimeterSpinner(0);
+	private final JPanel pagesPerSheet = new JPanel();
+	private final JRadioButton pagesPerSheet2 = new JRadioButton("2 pages", true);
+	private final JRadioButton pagesPerSheet4 = new JRadioButton("4 pages");
+	private final JRadioButton pagesPerSheet8 = new JRadioButton("8 pages");
+	private final JSpinner folioSections = new JSpinner(new SpinnerNumberModel(4, 1, 32, 1));
+	private final JComboBox<String> backOrientation = new JComboBox<>(new String[] {"Normal", "Inverted (upside down)"});
+	private final JCheckBox foldingGuides = new JCheckBox("Add folding guides");
+	private final JCheckBox bleedEnabled = new JCheckBox("Include bleed");
+	private final JSpinner bleedMm = millimeterSpinner(3.0);
+	private final JCheckBox gripperEnabled = new JCheckBox("Reserve gripper zone");
+	private final JComboBox<ImpositionSettings.GripperEdge> gripperEdge = new JComboBox<>(
+			ImpositionSettings.GripperEdge.values());
+	private final JSpinner gripperWidthMm = millimeterSpinner(15.0);
+	private final JCheckBox registrationMarks = new JCheckBox("Registration marks and color bars");
+	private final JCheckBox creepEnabled = new JCheckBox("Creep compensation");
+	private final JSpinner creepPerSheetMm = millimeterSpinner(0.1);
 
 	private int currentPage;
 	private double zoomFactor = 1.0;
 	private volatile int renderVersion;
 	private volatile boolean disposed;
-	private boolean savingTwoUp;
+	private boolean savingImposed;
+
+	private PaperSizeChoice previousPaperSize;
 	private Path sourcePath;
 	private PDDocument document;
 	private PDFRenderer renderer;
@@ -82,6 +128,7 @@ public class MainForm extends JFrame {
 
 		setTitle("PDF Imposition");
 		setLayout(new BorderLayout());
+		initializePaperControls();
 		addPropertyChangeListener("graphicsConfiguration", event -> {
 			if (document != null && !pageViews.isEmpty()) {
 				rerenderVisiblePages();
@@ -90,9 +137,21 @@ public class MainForm extends JFrame {
 
 		pagesView.setLayout(new BoxLayout(pagesView, BoxLayout.Y_AXIS));
 		pageScrollPane.setPreferredSize(new Dimension(800, 700));
+		pageScrollPane.getVerticalScrollBar().setUnitIncrement(16);
 		pageScrollPane.getViewport().addMouseWheelListener(this::handleZoomWheel);
 		pageScrollPane.getViewport().addChangeListener(event -> updateCurrentPageFromViewport());
-		add(pageScrollPane, BorderLayout.CENTER);
+		JTabbedPane contentTabs = new JTabbedPane();
+		contentTabs.addTab("PDF file name", pageScrollPane);
+		bindPageNavigation(contentTabs, KeyEvent.VK_LEFT, -1);
+		bindPageNavigation(contentTabs, KeyEvent.VK_UP, -1);
+		bindPageNavigation(contentTabs, KeyEvent.VK_PAGE_UP, -1);
+		bindPageNavigation(contentTabs, KeyEvent.VK_RIGHT, 1);
+		bindPageNavigation(contentTabs, KeyEvent.VK_DOWN, 1);
+		bindPageNavigation(contentTabs, KeyEvent.VK_PAGE_DOWN, 1);
+		JScrollPane optionsScrollPane = new JScrollPane(createOptionsPanel());
+		optionsScrollPane.setPreferredSize(new Dimension(450, 700));
+		contentTabs.addTab("Options", optionsScrollPane);
+		add(contentTabs, BorderLayout.CENTER);
 
 		JPanel navigation = new JPanel(new FlowLayout());
 		previousButton.addActionListener(event -> showPage(currentPage - 1));
@@ -102,18 +161,18 @@ public class MainForm extends JFrame {
 		zoomOutButton.setEnabled(false);
 		zoomInButton.setEnabled(false);
 		fitPageButton.setEnabled(false);
-		saveTwoUpButton.setEnabled(false);
+		saveImposedButton.setEnabled(false);
 		zoomOutButton.setToolTipText("Zoom out");
 		zoomInButton.setToolTipText("Zoom in");
 		zoomOutButton.addActionListener(event -> setZoomFactor(zoomFactor - 0.25));
 		zoomInButton.addActionListener(event -> setZoomFactor(zoomFactor + 0.25));
 		fitPageButton.addActionListener(event -> fitPageToViewport());
-		saveTwoUpButton.addActionListener(event -> chooseTwoUpOutput());
+		saveImposedButton.addActionListener(event -> chooseImposedOutput());
 		navigation.add(previousButton);
 		navigation.add(pageNumber);
 		navigation.add(nextButton);
 		navigation.add(fitPageButton);
-		navigation.add(saveTwoUpButton);
+		navigation.add(saveImposedButton);
 		navigation.add(zoomOutButton);
 		navigation.add(zoomPercentage);
 		navigation.add(zoomInButton);
@@ -127,6 +186,8 @@ public class MainForm extends JFrame {
 		try {
 			sourcePath = Path.of(args[0]).toAbsolutePath().normalize();
 			document = Loader.loadPDF(new RandomAccessReadBufferedFile(args[0]));
+			Path fileName = sourcePath.getFileName();
+			contentTabs.setTitleAt(0, fileName == null ? sourcePath.toString() : fileName.toString());
 			renderer = new PDFRenderer(document);
 			if (document.getNumberOfPages() == 0) {
 				pagesView.add(new JLabel("The PDF has no pages", SwingConstants.CENTER));
@@ -143,9 +204,196 @@ public class MainForm extends JFrame {
 			showError(e.getMessage());
 		}
 
-		setMinimumSize(new Dimension(300, 400));
+		setMinimumSize(new Dimension(700, 400));
 		pack();
 		setLocationRelativeTo(null);
+	}
+
+	private void bindPageNavigation(JTabbedPane contentTabs, int keyCode, int pageDelta) {
+		KeyStroke keyStroke = KeyStroke.getKeyStroke(keyCode, 0);
+		bindPageNavigation(contentTabs, keyStroke, pageDelta, JComponent.WHEN_FOCUSED);
+		bindPageNavigation(contentTabs, keyStroke, pageDelta,
+				JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+		getRootPane().registerKeyboardAction(event -> {
+			if (contentTabs.getSelectedComponent() == pageScrollPane) {
+				showPage(currentPage + pageDelta);
+			}
+		}, keyStroke, JComponent.WHEN_IN_FOCUSED_WINDOW);
+	}
+
+	private void bindPageNavigation(JTabbedPane contentTabs, KeyStroke keyStroke, int pageDelta, int condition) {
+		Object previousActionKey = contentTabs.getInputMap(condition).get(keyStroke);
+		Action previousAction = previousActionKey == null ? null : contentTabs.getActionMap().get(previousActionKey);
+		contentTabs.registerKeyboardAction(event -> {
+			if (contentTabs.getSelectedComponent() == pageScrollPane) {
+				showPage(currentPage + pageDelta);
+			} else if (previousAction != null) {
+				previousAction.actionPerformed(event);
+			}
+		}, keyStroke, condition);
+	}
+
+	private void initializePaperControls() {
+		PaperSizeChoice defaultPaper = PaperSizeChoice.defaultForLocale();
+		paperSize.setSelectedItem(defaultPaper);
+		previousPaperSize = defaultPaper;
+		pagesPerSheet.setLayout(new BoxLayout(pagesPerSheet, BoxLayout.Y_AXIS));
+		ButtonGroup pagesPerSheetGroup = new ButtonGroup();
+		addPagesPerSheetOption(pagesPerSheetGroup, pagesPerSheet2, 2);
+		addPagesPerSheetOption(pagesPerSheetGroup, pagesPerSheet4, 4);
+		addPagesPerSheetOption(pagesPerSheetGroup, pagesPerSheet8, 8);
+		paperSize.addActionListener(event -> {
+			PaperSizeChoice selected = (PaperSizeChoice) paperSize.getSelectedItem();
+			if (selected == null) {
+				return;
+			}
+			if (selected.custom && previousPaperSize != null && !previousPaperSize.custom) {
+				customWidthMm.setValue(previousPaperSize.widthMm);
+				customHeightMm.setValue(previousPaperSize.heightMm);
+			}
+			previousPaperSize = selected;
+			updateCustomPaperControls();
+		});
+		bleedEnabled.addActionListener(event -> bleedMm.setEnabled(bleedEnabled.isSelected()));
+		gripperEnabled.addActionListener(event -> {
+			gripperEdge.setEnabled(gripperEnabled.isSelected());
+			gripperWidthMm.setEnabled(gripperEnabled.isSelected());
+		});
+		creepEnabled.addActionListener(event -> creepPerSheetMm.setEnabled(creepEnabled.isSelected()));
+		bleedMm.setEnabled(false);
+		gripperEdge.setEnabled(false);
+		gripperWidthMm.setEnabled(false);
+		creepPerSheetMm.setEnabled(false);
+		updateCustomPaperControls();
+	}
+
+	private void addPagesPerSheetOption(ButtonGroup group, JRadioButton button, int pageCount) {
+		group.add(button);
+		JPanel option = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+		option.add(button);
+		option.add(new FoldingOrderDiagram(pageCount));
+		pagesPerSheet.add(option);
+	}
+
+	private JPanel createOptionsPanel() {
+		JPanel options = new JPanel();
+		options.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+		options.setLayout(new BoxLayout(options, BoxLayout.Y_AXIS));
+
+		JPanel paperPanel = createOptionGroup("Press sheet");
+		addOptionRow(paperPanel, "Size", paperSize);
+		JPanel customSize = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+		customSize.add(new JLabel("W"));
+		customSize.add(customWidthMm);
+		customSize.add(new JLabel("H"));
+		customSize.add(customHeightMm);
+		addOptionRow(paperPanel, "Custom (mm)", customSize);
+		options.add(paperPanel);
+
+		JPanel marginsPanel = createOptionGroup("External margins (mm)");
+		addOptionRow(marginsPanel, "Top", marginTopMm);
+		addOptionRow(marginsPanel, "Right", marginRightMm);
+		addOptionRow(marginsPanel, "Bottom", marginBottomMm);
+		addOptionRow(marginsPanel, "Left", marginLeftMm);
+		options.add(marginsPanel);
+
+		JPanel layoutPanel = createOptionGroup("Layout");
+		addOptionRow(layoutPanel, "Pages per sheet", pagesPerSheet);
+		addOptionRow(layoutPanel, "Sections per folio", folioSections);
+		addOptionRow(layoutPanel, "Back side", backOrientation);
+		options.add(layoutPanel);
+
+		JPanel finishingPanel = createOptionGroup("Press and finishing");
+		addOptionRow(finishingPanel, "", foldingGuides);
+		addOptionRow(finishingPanel, "", bleedEnabled);
+		addOptionRow(finishingPanel, "Bleed amount (mm)", bleedMm);
+		addOptionRow(finishingPanel, "", gripperEnabled);
+		addOptionRow(finishingPanel, "Gripper edge", gripperEdge);
+		addOptionRow(finishingPanel, "Gripper width (mm)", gripperWidthMm);
+		addOptionRow(finishingPanel, "", registrationMarks);
+		addOptionRow(finishingPanel, "", creepEnabled);
+		addOptionRow(finishingPanel, "Creep per sheet (mm)", creepPerSheetMm);
+		options.add(finishingPanel);
+
+		foldingGuides.setToolTipText("Draw guide lines between imposed page positions.");
+		pagesPerSheet.setToolTipText("Pages per printed side; diagrams show front and back page numbers after imposition.");
+		bleedEnabled.setToolTipText("Extend source page bleed to the edge of each imposed position.");
+		gripperEnabled.setToolTipText("Keep all page content clear of the press gripper edge.");
+		registrationMarks.setToolTipText("Add registration crosses and CMYK color bars in reserved sheet margins.");
+		creepEnabled.setToolTipText("Offset pages progressively within each folio section to compensate for fold creep.");
+		return options;
+	}
+
+	private JPanel createOptionGroup(String title) {
+		JPanel panel = new JPanel(new GridLayout(0, 2, 6, 4));
+		panel.setBorder(BorderFactory.createTitledBorder(title));
+		return panel;
+	}
+
+	private void addOptionRow(JPanel panel, String label, JComponent component) {
+		panel.add(new JLabel(label));
+		panel.add(component);
+	}
+
+	private void updateCustomPaperControls() {
+		boolean custom = paperSize.getSelectedItem() instanceof PaperSizeChoice
+				&& ((PaperSizeChoice) paperSize.getSelectedItem()).custom;
+		customWidthMm.setEnabled(custom);
+		customHeightMm.setEnabled(custom);
+	}
+
+	private ImpositionSettings createImpositionSettings() {
+		PaperSizeChoice selected = (PaperSizeChoice) paperSize.getSelectedItem();
+		double widthMm = selected.custom ? spinnerValue(customWidthMm) : selected.widthMm;
+		double heightMm = selected.custom ? spinnerValue(customHeightMm) : selected.heightMm;
+		return ImpositionSettings.builder()
+				.sheetSize(millimetersToPoints(widthMm), millimetersToPoints(heightMm))
+				.pagesPerSheet(selectedPagesPerSheet())
+				.folioSections((Integer) folioSections.getValue())
+				.margins(millimetersToPoints(spinnerValue(marginTopMm)),
+						millimetersToPoints(spinnerValue(marginRightMm)),
+						millimetersToPoints(spinnerValue(marginBottomMm)),
+						millimetersToPoints(spinnerValue(marginLeftMm)))
+				.invertedBack(backOrientation.getSelectedIndex() == 1)
+				.foldingGuides(foldingGuides.isSelected())
+				.bleed(bleedEnabled.isSelected(), millimetersToPoints(spinnerValue(bleedMm)))
+				.gripper(gripperEnabled.isSelected(), millimetersToPoints(spinnerValue(gripperWidthMm)),
+						(ImpositionSettings.GripperEdge) gripperEdge.getSelectedItem())
+				.registrationMarks(registrationMarks.isSelected())
+				.creepCompensation(creepEnabled.isSelected(), millimetersToPoints(spinnerValue(creepPerSheetMm)))
+				.build();
+	}
+
+	private int selectedPagesPerSheet() {
+		if (pagesPerSheet4.isSelected()) {
+			return 4;
+		}
+		if (pagesPerSheet8.isSelected()) {
+			return 8;
+		}
+		return 2;
+	}
+
+	private static JSpinner millimeterSpinner(double value) {
+		JSpinner spinner = new JSpinner(new SpinnerNumberModel(value, 0.0, 500.0, 0.5));
+		spinner.setPreferredSize(new Dimension(75, 25));
+		return spinner;
+	}
+
+	private static double spinnerValue(JSpinner spinner) {
+		return ((Number) spinner.getValue()).doubleValue();
+	}
+
+	private static double millimetersToPoints(double millimeters) {
+		return millimeters * 72 / 25.4;
+	}
+
+	private static double defaultPaperWidthMm() {
+		return PaperSizeChoice.defaultForLocale().widthMm;
+	}
+
+	private static double defaultPaperHeightMm() {
+		return PaperSizeChoice.defaultForLocale().heightMm;
 	}
 
 	private void showPage(int pageIndex) {
@@ -292,14 +540,19 @@ public class MainForm extends JFrame {
 		zoomOutButton.setEnabled(zoomFactor > MIN_ZOOM);
 		zoomInButton.setEnabled(zoomFactor < MAX_ZOOM);
 		fitPageButton.setEnabled(!pageViews.isEmpty());
-		saveTwoUpButton.setEnabled(!pageViews.isEmpty() && !savingTwoUp);
+		saveImposedButton.setEnabled(!pageViews.isEmpty() && !savingImposed);
 	}
 
 	private void handleZoomWheel(MouseWheelEvent event) {
 		if (event.isControlDown()) {
 			setZoomFactor(zoomFactor + (event.getWheelRotation() < 0 ? 0.25 : -0.25));
-			event.consume();
+		} else {
+			int unitsToScroll = event.getUnitsToScroll();
+			int unitIncrement = pageScrollPane.getVerticalScrollBar().getUnitIncrement(event.getWheelRotation());
+			pageScrollPane.getVerticalScrollBar().setValue(
+					pageScrollPane.getVerticalScrollBar().getValue() + unitsToScroll * unitIncrement);
 		}
+		event.consume();
 	}
 
 	private void setZoomFactor(double zoomFactor) {
@@ -336,14 +589,14 @@ public class MainForm extends JFrame {
 		setZoomFactor(zoomFactor * Math.min(widthScale, heightScale));
 	}
 
-	private void chooseTwoUpOutput() {
+	private void chooseImposedOutput() {
 		JFileChooser chooser = new JFileChooser();
 		String sourceName = sourcePath.getFileName().toString();
 		int extensionIndex = sourceName.lastIndexOf('.');
 		if (extensionIndex > 0) {
 			sourceName = sourceName.substring(0, extensionIndex);
 		}
-		chooser.setSelectedFile(sourcePath.resolveSibling(sourceName + "-2-up.pdf").toFile());
+		chooser.setSelectedFile(sourcePath.resolveSibling(sourceName + "-imposed.pdf").toFile());
 		if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
 			return;
 		}
@@ -373,17 +626,18 @@ public class MainForm extends JFrame {
 			return;
 		}
 
-		saveTwoUpPdf(outputFile);
+		saveImposedPdf(outputFile);
 	}
 
-	private void saveTwoUpPdf(File outputFile) {
-		savingTwoUp = true;
-		saveTwoUpButton.setText("Saving...");
+	private void saveImposedPdf(File outputFile) {
+		ImpositionSettings settings = createImpositionSettings();
+		savingImposed = true;
+		saveImposedButton.setText("Saving...");
 		updatePageControls();
 		PDDocument sourceDocument = document;
 		renderExecutor.execute(() -> {
 			Exception failure = null;
-			try (PDDocument imposedDocument = PdfImposer.createTwoUpDocument(sourceDocument)) {
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
 				imposedDocument.save(outputFile);
 			} catch (Exception e) {
 				failure = e;
@@ -391,8 +645,8 @@ public class MainForm extends JFrame {
 
 			Exception saveFailure = failure;
 			SwingUtilities.invokeLater(() -> {
-				savingTwoUp = false;
-				saveTwoUpButton.setText("Save 2-up PDF");
+				savingImposed = false;
+				saveImposedButton.setText("Save imposed PDF");
 				updatePageControls();
 				if (disposed) {
 					return;
@@ -401,7 +655,7 @@ public class MainForm extends JFrame {
 					log.log(Level.SEVERE, saveFailure.getMessage(), saveFailure);
 					showError(saveFailure.getMessage());
 				} else {
-					JOptionPane.showMessageDialog(this, "Saved 2-up PDF to " + outputFile,
+					JOptionPane.showMessageDialog(this, "Saved imposed PDF to " + outputFile,
 							getTitle(), JOptionPane.INFORMATION_MESSAGE);
 				}
 			});
@@ -466,6 +720,116 @@ public class MainForm extends JFrame {
 			}
 		}
 		super.dispose();
+	}
+
+	private static class FoldingOrderDiagram extends JPanel {
+		private int pageCount = 2;
+
+		private FoldingOrderDiagram(int pageCount) {
+			this.pageCount = pageCount;
+			setOpaque(false);
+			setPreferredSize(new Dimension(166, 50));
+		}
+
+		@Override
+		protected void paintComponent(Graphics graphics) {
+			super.paintComponent(graphics);
+			Graphics2D g = (Graphics2D) graphics.create();
+			g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+			int gap = 6;
+			int sideWidth = (getWidth() - 8 - gap) / 2;
+			int sideHeight = getHeight() - 8;
+			drawSide(g, 4, 4, sideWidth, sideHeight, "Front",
+					ImpositionLayout.getOneSheetFrontPageOrder(pageCount));
+			drawSide(g, 4 + sideWidth + gap, 4, sideWidth, sideHeight, "Back",
+					ImpositionLayout.getOneSheetBackPageOrder(pageCount));
+			g.dispose();
+		}
+
+		private void drawSide(Graphics2D g, int x, int y, int width, int height, String side, int[] pageOrder) {
+			g.setFont(getFont().deriveFont(Font.BOLD, 8f));
+			FontMetrics headingMetrics = g.getFontMetrics();
+			g.setColor(new Color(35, 65, 95));
+			g.drawString(side, x + (width - headingMetrics.stringWidth(side)) / 2,
+					y + headingMetrics.getAscent());
+
+			int gridY = y + headingMetrics.getHeight() + 1;
+			int gridHeight = height - headingMetrics.getHeight() - 2;
+			int columns = pageCount <= 4 ? 2 : 4;
+			int rows = pageCount / columns;
+			g.setColor(new Color(250, 252, 255));
+			g.fillRoundRect(x, gridY, width, gridHeight, 4, 4);
+			g.setColor(new Color(105, 125, 145));
+			g.drawRoundRect(x, gridY, width, gridHeight, 4, 4);
+			for (int column = 1; column < columns; column++) {
+				int lineX = x + column * width / columns;
+				g.drawLine(lineX, gridY, lineX, gridY + gridHeight);
+			}
+			for (int row = 1; row < rows; row++) {
+				int lineY = gridY + row * gridHeight / rows;
+				g.drawLine(x, lineY, x + width, lineY);
+			}
+
+			g.setFont(getFont().deriveFont(Font.BOLD, pageCount >= 8 ? 7f : 8f));
+			FontMetrics metrics = g.getFontMetrics();
+			g.setColor(new Color(35, 65, 95));
+			for (int slot = 0; slot < pageCount; slot++) {
+				int row = slot / columns;
+				int column = slot % columns;
+				String number = Integer.toString(pageOrder[slot]);
+				int centerX = x + column * width / columns + width / (2 * columns);
+				int centerY = gridY + row * gridHeight / rows + gridHeight / (2 * rows);
+				g.drawString(number, centerX - metrics.stringWidth(number) / 2,
+						centerY + (metrics.getAscent() - metrics.getDescent()) / 2);
+			}
+		}
+	}
+
+	private static class PaperSizeChoice {
+		private final String name;
+		private final double widthMm;
+		private final double heightMm;
+		private final boolean custom;
+
+		private PaperSizeChoice(String name, double widthMm, double heightMm) {
+			this(name, widthMm, heightMm, false);
+		}
+
+		private PaperSizeChoice(String name, double widthMm, double heightMm, boolean custom) {
+			this.name = name;
+			this.widthMm = widthMm;
+			this.heightMm = heightMm;
+			this.custom = custom;
+		}
+
+		private static PaperSizeChoice[] choices() {
+			return new PaperSizeChoice[] {
+					new PaperSizeChoice("A3", 297, 420),
+					new PaperSizeChoice("A4", 210, 297),
+					new PaperSizeChoice("A5", 148, 210),
+					new PaperSizeChoice("B4", 250, 353),
+					new PaperSizeChoice("B5", 176, 250),
+					new PaperSizeChoice("ANSI E (34 x 44 in)", 863.6, 1117.6),
+					new PaperSizeChoice("Letter", 215.9, 279.4),
+					new PaperSizeChoice("Legal", 215.9, 355.6),
+					new PaperSizeChoice("Executive", 184.15, 266.7),
+					new PaperSizeChoice("Custom", 0, 0, true)
+			};
+		}
+
+		private static PaperSizeChoice defaultForLocale() {
+			String country = Locale.getDefault().getCountry();
+			if ("US".equalsIgnoreCase(country) || "CA".equalsIgnoreCase(country)) {
+				return new PaperSizeChoice("Letter", 215.9, 279.4);
+			}
+			return new PaperSizeChoice("A4", 210, 297);
+		}
+
+		@Override
+		public String toString() {
+			return name;
+		}
 	}
 
 	private static class HiDpiImageIcon extends ImageIcon {
