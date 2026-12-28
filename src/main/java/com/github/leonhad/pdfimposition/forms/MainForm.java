@@ -115,6 +115,7 @@ public class MainForm extends JFrame {
 			showError(e.getMessage());
 		}
 
+		setMinimumSize(new Dimension(300, 400));
 		pack();
 		setLocationRelativeTo(null);
 	}
@@ -241,7 +242,7 @@ public class MainForm extends JFrame {
 		}
 
 		@Override
-		public void paintIcon(Component component, Graphics graphics, int x, int y) {
+		public synchronized void paintIcon(Component component, Graphics graphics, int x, int y) {
 			graphics.drawImage(getImage(), x, y, logicalWidth, logicalHeight, component);
 		}
 	}
