@@ -15,53 +15,81 @@ public final class ImpositionLayout {
 	public static int getFolioPageIndex(int folioStart, int pagesPerFolio, int pagesPerSide,
 			int sheetInFolio, int side, int slot, int columns, int rows) {
 		SectionPosition position = getSectionPosition(pagesPerSide, columns, rows, slot);
-		int sectionPageCapacity = pagesPerFolio / getSectionCount(pagesPerSide);
-		int sectionStart = folioStart + position.sectionIndex * sectionPageCapacity;
-		return getSectionPageIndex(sectionStart, sectionPageCapacity, pagesPerSide, position.sectionIndex,
-				sheetInFolio, side, position.slotInSection);
+		int sectionCount = getSectionCount(pagesPerSide);
+		int nestLevel = sheetInFolio * sectionCount + position.sectionIndex;
+		int effectiveSide = side;
+		int column = slot % columns;
+		if (pagesPerSide == 4 && column == columns - 1) {
+			// 4-up: right column is swapped front/back for landscape sheet imposition.
+			effectiveSide = 1 - side;
+		}
+		return getSectionPageIndex(folioStart, pagesPerFolio, pagesPerSide, position.sectionIndex,
+				nestLevel, effectiveSide, position.slotInSection);
 	}
 
-	public static int getSectionPageIndex(int sectionStart, int sectionPageCapacity, int slotsPerSide,
-			int sheetInSection, int side, int slotInSection) {
+	/**
+	 * Computes a source page index for a 4-page section slot within a nested saddle-stitch
+	 * folio/signature. The whole folio is imposed as one nested signature: nest level 0 is the
+	 * outermost sheet (contains first and last pages), and inner levels nest toward the fold.
+	 *
+	 * @param folioStart    zero-based index of the first page in the folio
+	 * @param pagesPerFolio total page capacity of the folio (must be a multiple of 4)
+	 * @param nestLevel     nesting level within the folio (0 = outermost)
+	 * @param side          0 for front, 1 for back
+	 * @param slotInSection slot within the 2-up spread (0 = left, 1 = right)
+	 */
+	public static int getSectionPageIndex(int folioStart, int pagesPerFolio, int slotsPerSide,
+			int nestLevel, int side, int slotInSection) {
 		if (slotsPerSide != 2 || slotInSection < 0 || slotInSection >= slotsPerSide
 				|| (side != 0 && side != 1)) {
 			throw new IllegalArgumentException("Each section must have two pages per side and a valid side and slot.");
 		}
-
-		int sheetPageOffset = sheetInSection * 2;
-		if (side == 0) {
-			return slotInSection == 0
-					? sectionStart + sectionPageCapacity - 1 - sheetPageOffset
-					: sectionStart + sheetPageOffset;
-		}
-		return slotInSection == 0
-				? sectionStart + sectionPageCapacity - 2 - sheetPageOffset
-				: sectionStart + sheetPageOffset + 1;
+		return getNestedPageIndex(folioStart, pagesPerFolio, nestLevel, side, slotInSection);
 	}
 
-	public static int getSectionPageIndex(int sectionStart, int sectionPageCapacity, int pagesPerSide,
-			int sectionIndex, int sheetInSection, int side, int slotInSection) {
+	/**
+	 * Computes a source page index for a section slot within a nested saddle-stitch
+	 * folio/signature. All layouts use the same nested booklet ordering as 2-up, so that
+	 * sections/sheets nest within the folio by fold (saddle-stitch imposition).
+	 *
+	 * @param folioStart    zero-based index of the first page in the folio
+	 * @param pagesPerFolio total page capacity of the folio (must be a multiple of 4)
+	 * @param pagesPerSide  pages printed per side of the physical sheet (2, 4, or 8)
+	 * @param sectionIndex  position of the 4-page section on the physical sheet
+	 * @param nestLevel     nesting level within the folio (0 = outermost)
+	 * @param side          0 for front, 1 for back
+	 * @param slotInSection slot within the 2-up section (0 = left, 1 = right)
+	 */
+	public static int getSectionPageIndex(int folioStart, int pagesPerFolio, int pagesPerSide,
+			int sectionIndex, int nestLevel, int side, int slotInSection) {
 		int sectionCount = getSectionCount(pagesPerSide);
 		if (sectionIndex < 0 || sectionIndex >= sectionCount) {
 			throw new IllegalArgumentException("The section index must belong to the selected page layout.");
 		}
-		int defaultPageIndex = getSectionPageIndex(sectionStart, sectionPageCapacity,
-				pagesPerSide / sectionCount, sheetInSection, side, slotInSection);
-		if (pagesPerSide != 4) {
-			return defaultPageIndex;
+		if (slotInSection < 0 || slotInSection >= 2 || (side != 0 && side != 1)) {
+			throw new IllegalArgumentException("Each section must have two pages per side and a valid side and slot.");
 		}
+		return getNestedPageIndex(folioStart, pagesPerFolio, nestLevel, side, slotInSection);
+	}
 
-		if (sectionIndex == 0 && side == 1) {
-			return getSectionPageIndex(sectionStart, sectionPageCapacity, pagesPerSide / sectionCount,
-					sheetInSection, side, 1 - slotInSection);
+	/**
+	 * Computes a source page index for a nested saddle-stitch booklet/signature.
+	 * The whole folio is imposed as one nested signature: nest level 0 is the outermost
+	 * sheet (contains first and last pages), and inner levels nest toward the fold.
+	 */
+	public static int getNestedPageIndex(int folioStart, int pagesPerFolio, int nestLevel,
+			int side, int slotInSection) {
+		if (slotInSection < 0 || slotInSection >= 2 || (side != 0 && side != 1)) {
+			throw new IllegalArgumentException("Each section must have two pages per side and a valid side and slot.");
 		}
-		int sheetPageOffset = sheetInSection * 2;
-		if (sectionIndex == 0 && side == 0) {
-			return slotInSection == 0
-					? sectionStart + sheetPageOffset
-					: sectionStart + sectionPageCapacity - 1 - sheetPageOffset;
+		int low1 = folioStart + 2 * nestLevel;
+		int low2 = folioStart + 2 * nestLevel + 1;
+		int high1 = folioStart + pagesPerFolio - 2 - 2 * nestLevel;
+		int high2 = folioStart + pagesPerFolio - 1 - 2 * nestLevel;
+		if (side == 0) {
+			return slotInSection == 0 ? high2 : low1;
 		}
-		return defaultPageIndex;
+		return slotInSection == 0 ? high1 : low2;
 	}
 
 	public static int getSectionCount(int pagesPerSide) {
@@ -97,14 +125,10 @@ public final class ImpositionLayout {
 		int sectionsAcross;
 		int sectionsDown;
 		if (sectionCount == 2) {
-			boolean splitAcross = columns > rows;
-			if (splitAcross && columns % 2 == 0 || rows % 2 != 0) {
-				sectionsAcross = 2;
-				sectionsDown = 1;
-			} else {
-				sectionsAcross = 1;
-				sectionsDown = 2;
-			}
+			// 4-up: place each 4-page section as a vertical column (portrait-friendly on landscape sheet).
+			// Left column = outermost section, right column = next section.
+			sectionsAcross = 2;
+			sectionsDown = 1;
 		} else if (columns % 2 == 0 && rows % 2 == 0) {
 			sectionsAcross = 2;
 			sectionsDown = 2;
@@ -127,7 +151,14 @@ public final class ImpositionLayout {
 		int sectionIndex = sectionRow * sectionsAcross + sectionColumn;
 		int localColumn = column % sectionWidth;
 		int localRow = row % sectionHeight;
-		return new SectionPosition(sectionIndex, localRow * sectionWidth + localColumn);
+		int slotInSection;
+		if (sectionCount == 2) {
+			// Vertical section: top = front page 1 side (low1), bottom = front last side (high2).
+			slotInSection = (localRow == 0) ? 1 : 0;
+		} else {
+			slotInSection = localRow * sectionWidth + localColumn;
+		}
+		return new SectionPosition(sectionIndex, slotInSection);
 	}
 
 	public static int[] getStandardGrid(int pagesPerSide) {

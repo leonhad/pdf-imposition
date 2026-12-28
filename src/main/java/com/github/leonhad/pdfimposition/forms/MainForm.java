@@ -10,8 +10,11 @@ import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Rectangle;
+import java.awt.print.PrinterException;
+import java.awt.print.PrinterJob;
 import java.awt.event.MouseWheelEvent;
 import java.awt.event.KeyEvent;
 import java.awt.geom.AffineTransform;
@@ -34,31 +37,37 @@ import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
-import javax.swing.JComboBox;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
-import javax.swing.JComponent;
 import javax.swing.JTabbedPane;
 import javax.swing.KeyStroke;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
+import javax.swing.filechooser.FileNameExtensionFilter;
 
 import lombok.extern.java.Log;
 
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.printing.PDFPageable;
 import org.apache.pdfbox.rendering.PDFRenderer;
+
 import com.github.leonhad.pdfimposition.imposition.ImpositionLayout;
 import com.github.leonhad.pdfimposition.imposition.ImpositionSettings;
 import com.github.leonhad.pdfimposition.imposition.PdfImposer;
@@ -71,6 +80,7 @@ public class MainForm extends JFrame {
 
 	private final JPanel pagesView = new JPanel();
 	private final JScrollPane pageScrollPane = new JScrollPane(pagesView);
+	private final JTabbedPane contentTabs = new JTabbedPane();
 	private final List<JLabel> pageViews = new ArrayList<>();
 	private final Map<Integer, Integer> renderingPages = new HashMap<>();
 
@@ -88,6 +98,8 @@ public class MainForm extends JFrame {
 	private final JButton zoomInButton = new JButton("+");
 	private final JButton fitPageButton = new JButton("Fit page");
 	private final JButton saveImposedButton = new JButton("Save imposed PDF");
+	private final JMenuItem printMenuItem = new JMenuItem("Print");
+	private final JMenuItem printImposedMenuItem = new JMenuItem("Print imposed version");
 	private final JComboBox<PaperSizeChoice> paperSize = new JComboBox<>(PaperSizeChoice.choices());
 	private final JSpinner customWidthMm = new JSpinner(new SpinnerNumberModel(defaultPaperWidthMm(), 50.0, 2000.0, 1.0));
 	private final JSpinner customHeightMm = new JSpinner(new SpinnerNumberModel(defaultPaperHeightMm(), 50.0, 2000.0, 1.0));
@@ -117,6 +129,7 @@ public class MainForm extends JFrame {
 	private volatile int renderVersion;
 	private volatile boolean disposed;
 	private boolean savingImposed;
+	private boolean printingImposed;
 
 	private PaperSizeChoice previousPaperSize;
 	private Path sourcePath;
@@ -128,6 +141,7 @@ public class MainForm extends JFrame {
 
 		setTitle("PDF Imposition");
 		setLayout(new BorderLayout());
+		setJMenuBar(createMenuBar());
 		initializePaperControls();
 		addPropertyChangeListener("graphicsConfiguration", event -> {
 			if (document != null && !pageViews.isEmpty()) {
@@ -140,7 +154,6 @@ public class MainForm extends JFrame {
 		pageScrollPane.getVerticalScrollBar().setUnitIncrement(16);
 		pageScrollPane.getViewport().addMouseWheelListener(this::handleZoomWheel);
 		pageScrollPane.getViewport().addChangeListener(event -> updateCurrentPageFromViewport());
-		JTabbedPane contentTabs = new JTabbedPane();
 		contentTabs.addTab("PDF file name", pageScrollPane);
 		bindPageNavigation(contentTabs, KeyEvent.VK_LEFT, -1);
 		bindPageNavigation(contentTabs, KeyEvent.VK_UP, -1);
@@ -178,35 +191,219 @@ public class MainForm extends JFrame {
 		navigation.add(zoomInButton);
 		add(navigation, BorderLayout.SOUTH);
 
-		if (args == null || args.length == 0 || args[0].isBlank()) {
-			showError("Please provide the path to a PDF file.");
-			return;
-		}
-
-		try {
-			sourcePath = Path.of(args[0]).toAbsolutePath().normalize();
-			document = Loader.loadPDF(new RandomAccessReadBufferedFile(args[0]));
-			Path fileName = sourcePath.getFileName();
-			contentTabs.setTitleAt(0, fileName == null ? sourcePath.toString() : fileName.toString());
-			renderer = new PDFRenderer(document);
-			if (document.getNumberOfPages() == 0) {
-				pagesView.add(new JLabel("The PDF has no pages", SwingConstants.CENTER));
-				pageNumber.setText("No pages");
-			} else {
-				createPageViews();
-				showPage(0);
-				requestPageRender(0);
-			}
-
-			setLocationRelativeTo(null);
-		} catch (Exception e) {
-			log.log(Level.SEVERE, e.getMessage(), e);
-			showError(e.getMessage());
+		if (args != null && args.length > 0 && !args[0].isBlank()) {
+			loadPdf(args[0]);
 		}
 
 		setMinimumSize(new Dimension(700, 400));
 		pack();
 		setLocationRelativeTo(null);
+	}
+
+	private JMenuBar createMenuBar() {
+		JMenu fileMenu = new JMenu("File");
+		JMenuItem openMenuItem = new JMenuItem("Open");
+		openMenuItem.addActionListener(event -> choosePdfToOpen());
+		printMenuItem.setEnabled(false);
+		printMenuItem.addActionListener(event -> printPdf());
+		printImposedMenuItem.setEnabled(false);
+		printImposedMenuItem.addActionListener(event -> printImposedPdf());
+		JMenuItem exitMenuItem = new JMenuItem("Exit");
+		exitMenuItem.addActionListener(event -> dispose());
+		fileMenu.add(openMenuItem);
+		fileMenu.add(printMenuItem);
+		fileMenu.add(printImposedMenuItem);
+		fileMenu.addSeparator();
+		fileMenu.add(exitMenuItem);
+
+		JMenuBar menuBar = new JMenuBar();
+		menuBar.add(fileMenu);
+		return menuBar;
+	}
+
+	private void choosePdfToOpen() {
+		JFileChooser chooser = new JFileChooser();
+		chooser.setFileFilter(new FileNameExtensionFilter("PDF files", "pdf"));
+		if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+			loadPdf(chooser.getSelectedFile().getPath());
+		}
+	}
+
+	private void loadPdf(String path) {
+		Path openedPath;
+		PDDocument openedDocument;
+		try {
+			openedPath = Path.of(path).toAbsolutePath().normalize();
+			openedDocument = Loader.loadPDF(new RandomAccessReadBufferedFile(openedPath.toString()));
+		} catch (Exception e) {
+			log.log(Level.SEVERE, e.getMessage(), e);
+			showError(e.getMessage());
+			return;
+		}
+
+		PDDocument previousDocument = document;
+		renderVersion++;
+		renderingPages.clear();
+		document = openedDocument;
+		renderer = new PDFRenderer(openedDocument);
+		sourcePath = openedPath;
+		currentPage = 0;
+		zoomFactor = 1.0;
+		pagesView.removeAll();
+		pageViews.clear();
+		pageScrollPane.getViewport().setViewPosition(new Point(0, 0));
+		Path fileName = sourcePath.getFileName();
+		contentTabs.setTitleAt(0, fileName == null ? sourcePath.toString() : fileName.toString());
+		if (openedDocument.getNumberOfPages() == 0) {
+			pagesView.add(new JLabel("The PDF has no pages", SwingConstants.CENTER));
+			pageNumber.setText("No pages");
+		} else {
+			createPageViews();
+			showPage(0);
+			requestPageRender(0);
+		}
+		pagesView.revalidate();
+		pagesView.repaint();
+		updatePageControls();
+
+		if (previousDocument != null) {
+			closeDocumentInBackground(previousDocument);
+		}
+	}
+
+	private void printPdf() {
+		if (document == null || document.getNumberOfPages() == 0) {
+			return;
+		}
+
+		PDDocument documentToPrint = document;
+		PrinterJob printerJob = PrinterJob.getPrinterJob();
+		printerJob.setPageable(new PDFPageable(documentToPrint));
+		if (!printerJob.printDialog()) {
+			return;
+		}
+
+		renderExecutor.execute(() -> {
+			try {
+				printerJob.print();
+			} catch (PrinterException e) {
+				log.log(Level.SEVERE, e.getMessage(), e);
+				SwingUtilities.invokeLater(() -> {
+					if (!disposed) {
+						showError(e.getMessage());
+					}
+				});
+			}
+		});
+	}
+
+	private void printImposedPdf() {
+		if (document == null || document.getNumberOfPages() == 0 || printingImposed) {
+			return;
+		}
+
+		ImpositionSettings settings = createImpositionSettings();
+		PDDocument sourceDocument = document;
+		printingImposed = true;
+		updatePageControls();
+		renderExecutor.execute(() -> {
+			PDDocument imposedDocument = null;
+			Exception failure = null;
+			try {
+				imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings);
+			} catch (Exception e) {
+				failure = e;
+			}
+
+			PDDocument documentToPrint = imposedDocument;
+			Exception imposeFailure = failure;
+			SwingUtilities.invokeLater(() -> showImposedPrintDialog(documentToPrint, imposeFailure));
+		});
+	}
+
+	private void showImposedPrintDialog(PDDocument imposedDocument, Exception imposeFailure) {
+		if (imposeFailure != null) {
+			finishImposedPrint(imposeFailure);
+			return;
+		}
+		if (disposed) {
+			closeImposedDocument(imposedDocument);
+			finishImposedPrint(null);
+			return;
+		}
+
+		PrinterJob printerJob;
+		try {
+			printerJob = PrinterJob.getPrinterJob();
+			printerJob.setPageable(new PDFPageable(imposedDocument));
+			if (!printerJob.printDialog()) {
+				closeImposedDocument(imposedDocument);
+				finishImposedPrint(null);
+				return;
+			}
+		} catch (Exception e) {
+			closeImposedDocument(imposedDocument);
+			finishImposedPrint(e);
+			return;
+		}
+
+		renderExecutor.execute(() -> {
+			Exception failure = null;
+			try {
+				printerJob.print();
+			} catch (Exception e) {
+				failure = e;
+			} finally {
+				try {
+					imposedDocument.close();
+				} catch (IOException e) {
+					if (failure == null) {
+						failure = e;
+					} else {
+						failure.addSuppressed(e);
+					}
+				}
+			}
+
+			Exception printFailure = failure;
+			SwingUtilities.invokeLater(() -> finishImposedPrint(printFailure));
+		});
+	}
+
+	private void closeImposedDocument(PDDocument imposedDocument) {
+		if (imposedDocument == null) {
+			return;
+		}
+		if (disposed || renderExecutor.isShutdown()) {
+			try {
+				imposedDocument.close();
+			} catch (IOException e) {
+				log.log(Level.WARNING, e.getMessage(), e);
+			}
+		} else {
+			closeDocumentInBackground(imposedDocument);
+		}
+	}
+
+	private void finishImposedPrint(Exception failure) {
+		printingImposed = false;
+		updatePageControls();
+		if (failure != null) {
+			log.log(Level.SEVERE, failure.getMessage(), failure);
+			if (!disposed) {
+				showError(failure.getMessage());
+			}
+		}
+	}
+
+	private void closeDocumentInBackground(PDDocument documentToClose) {
+		renderExecutor.execute(() -> {
+			try {
+				documentToClose.close();
+			} catch (IOException e) {
+				log.log(Level.WARNING, e.getMessage(), e);
+			}
+		});
 	}
 
 	private void bindPageNavigation(JTabbedPane contentTabs, int keyCode, int pageDelta) {
@@ -530,6 +727,19 @@ public class MainForm extends JFrame {
 
 	private void updatePageControls() {
 		if (document == null || document.getNumberOfPages() == 0) {
+			if (document == null) {
+				pageNumber.setText("No PDF loaded");
+			} else {
+				pageNumber.setText("No pages");
+			}
+			previousButton.setEnabled(false);
+			nextButton.setEnabled(false);
+			zoomOutButton.setEnabled(false);
+			zoomInButton.setEnabled(false);
+			fitPageButton.setEnabled(false);
+			saveImposedButton.setEnabled(false);
+			printMenuItem.setEnabled(false);
+			printImposedMenuItem.setEnabled(false);
 			return;
 		}
 
@@ -541,6 +751,8 @@ public class MainForm extends JFrame {
 		zoomInButton.setEnabled(zoomFactor < MAX_ZOOM);
 		fitPageButton.setEnabled(!pageViews.isEmpty());
 		saveImposedButton.setEnabled(!pageViews.isEmpty() && !savingImposed);
+		printMenuItem.setEnabled(true);
+		printImposedMenuItem.setEnabled(!printingImposed);
 	}
 
 	private void handleZoomWheel(MouseWheelEvent event) {
@@ -707,13 +919,7 @@ public class MainForm extends JFrame {
 			renderingPages.clear();
 			if (document != null) {
 				PDDocument documentToClose = document;
-				renderExecutor.execute(() -> {
-					try {
-						documentToClose.close();
-					} catch (IOException e) {
-						log.log(Level.WARNING, e.getMessage(), e);
-					}
-				});
+				closeDocumentInBackground(documentToClose);
 				renderExecutor.shutdown();
 			} else {
 				renderExecutor.shutdownNow();

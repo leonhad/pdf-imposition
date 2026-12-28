@@ -104,9 +104,15 @@ public final class PdfImposer {
 						if (sectionInFolio >= sectionsPerFolio) {
 							continue;
 						}
-						int sectionStart = folioStart + sectionInFolio * PAGES_PER_SECTION;
-						int sourcePageIndex = ImpositionLayout.getSectionPageIndex(sectionStart, PAGES_PER_SECTION,
-								pagesPerSide, sectionOnSheet, 0, side, slotInSection);
+						// Nest the whole folio as one saddle-stitch signature across sheets/sections,
+						// matching 2-up booklet ordering (sectionsPerFolio controls folio size).
+						int nestLevel = sectionInFolio;
+						int column = slot % grid[0];
+						int row = slot / grid[0];
+						boolean rightColumn = pagesPerSide == 4 && column == grid[0] - 1;
+						int sourceSide = rightColumn ? (1 - side) : side;
+						int sourcePageIndex = ImpositionLayout.getSectionPageIndex(folioStart, pagesPerFolio,
+								pagesPerSide, sectionOnSheet, nestLevel, sourceSide, slotInSection);
 						if (sourcePageIndex < 0 || sourcePageIndex >= sourceDocument.getNumberOfPages()) {
 							continue;
 						}
@@ -116,8 +122,6 @@ public final class PdfImposer {
 								&& pageForm.bounds.getHeight() > pageForm.bounds.getWidth();
 						double pageWidth = rotatePage ? pageForm.bounds.getHeight() : pageForm.bounds.getWidth();
 						double pageHeight = rotatePage ? pageForm.bounds.getWidth() : pageForm.bounds.getHeight();
-						int column = slot % grid[0];
-						int row = slot / grid[0];
 						double cellX = layoutArea.x + column * cellWidth;
 						double cellY = sheetHeight - layoutArea.y - (row + 1) * cellHeight;
 						double trimWidth = cellWidth - 2 * bleed;
@@ -137,8 +141,9 @@ public final class PdfImposer {
 							double creep = settings.getCreepPerSheet() * sheetInFolio;
 							x += column < grid[0] / 2.0 ? -creep : creep;
 						}
+						boolean invert = (side == 1 && settings.isInvertedBack()) || rightColumn;
 						drawImposedPage(contentStream, pageForm, cellX, cellY, cellWidth, cellHeight,
-								x, y, scale, side == 1 && settings.isInvertedBack(), rotatePage);
+								x, y, scale, invert, rotatePage);
 					}
 					if (settings.isFoldingGuides()) {
 						drawFoldingGuides(contentStream, layoutArea, grid[0], grid[1], sheetHeight);

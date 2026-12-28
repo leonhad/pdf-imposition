@@ -68,14 +68,18 @@ public class PdfImposerTest {
 	@Test
 	public void startsNewFolioAfterFourPageSectionsForEveryPageCount() throws Exception {
 		int[][] frontOrders = {
-				{4, 1}, {8, 5}, {12, 9}, {16, 13}, {0, 17},
-				{1, 4, 8, 5}, {9, 12, 16, 13}, {17, 0, 0, 0},
-				{4, 1, 8, 5, 12, 9, 16, 13}, {0, 17, 0, 0, 0, 0, 0, 0}
+				// 2-up: nested saddle-stitch folio (16 pages per folio, 4 sections = 4 sheets)
+				{16, 1}, {14, 3}, {12, 5}, {10, 7}, {0, 17},
+				// 4-up: nested saddle-stitch folio, vertical sections (page 1 top-left, last bottom-left)
+				// right column is swapped front/back and rotated 180? for landscape imposition
+				{1, 4, 16, 13}, {5, 8, 12, 9}, {17, 0, 0, 0},
+				// 8-up: nested saddle-stitch folio ordering distributed across sections/slots
+				{16, 1, 14, 3, 12, 5, 10, 7}, {0, 17, 0, 0, 0, 0, 0, 0}
 		};
 		int[][] backOrders = {
-				{3, 2}, {7, 6}, {11, 10}, {15, 14}, {0, 0},
-				{2, 3, 7, 6}, {10, 11, 15, 14}, {0, 0, 0, 0},
-				{3, 2, 7, 6, 11, 10, 15, 14}, {0, 0, 0, 0, 0, 0, 0, 0}
+				{15, 2}, {13, 4}, {11, 6}, {9, 8}, {0, 0},
+				{2, 3, 15, 14}, {6, 7, 11, 10}, {0, 0, 0, 0},
+				{15, 2, 13, 4, 11, 6, 9, 8}, {0, 0, 0, 0, 0, 0, 0, 0}
 		};
 		int[] pagesPerSheet = {2, 4, 8};
 		int[] columns = {2, 2, 4};
@@ -126,8 +130,8 @@ public class PdfImposerTest {
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
 				assertEquals(4, imposedDocument.getNumberOfPages());
 				PDFRenderer renderer = new PDFRenderer(imposedDocument);
-				assertFoldOrder(renderer.renderImage(0), new int[] {4, 1, 8, 5, 12, 9, 0, 0}, 4, 2);
-				assertFoldOrder(renderer.renderImage(1), new int[] {3, 2, 7, 6, 11, 10, 0, 0}, 4, 2);
+				assertFoldOrder(renderer.renderImage(0), new int[] {12, 1, 10, 3, 8, 5, 0, 0}, 4, 2);
+				assertFoldOrder(renderer.renderImage(1), new int[] {11, 2, 9, 4, 7, 6, 0, 0}, 4, 2);
 				assertFoldOrder(renderer.renderImage(2), new int[] {0, 13, 0, 0, 0, 0, 0, 0}, 4, 2);
 				assertFoldOrder(renderer.renderImage(3), new int[] {0, 0, 0, 0, 0, 0, 0, 0}, 4, 2);
 			}
@@ -153,19 +157,20 @@ public class PdfImposerTest {
 				assertEquals(792, imposedDocument.getPage(0).getMediaBox().getWidth(), 0.1);
 				assertEquals(612, imposedDocument.getPage(0).getMediaBox().getHeight(), 0.1);
 				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				// Nested saddle-stitch folio (16-page capacity, 5 pages used): sheets nest by fold.
 				BufferedImage firstFront = renderer.renderImage(0);
-				assertColorMatches(firstFront, firstFront.getWidth() / 4, firstFront.getHeight() / 2, Color.YELLOW);
+				assertColorMatches(firstFront, firstFront.getWidth() / 4, firstFront.getHeight() / 2, Color.WHITE);
 				assertColorMatches(firstFront, firstFront.getWidth() * 3 / 4, firstFront.getHeight() / 2, Color.RED);
 				BufferedImage firstBack = renderer.renderImage(1);
-				assertColorMatches(firstBack, firstBack.getWidth() / 4, firstBack.getHeight() / 2, Color.GREEN);
+				assertColorMatches(firstBack, firstBack.getWidth() / 4, firstBack.getHeight() / 2, Color.WHITE);
 				assertColorMatches(firstBack, firstBack.getWidth() * 3 / 4, firstBack.getHeight() / 2, Color.BLUE);
 
 				BufferedImage secondFront = renderer.renderImage(2);
 				assertColorMatches(secondFront, secondFront.getWidth() / 4, secondFront.getHeight() / 2, Color.WHITE);
-				assertColorMatches(secondFront, secondFront.getWidth() * 3 / 4, secondFront.getHeight() / 2, Color.MAGENTA);
+				assertColorMatches(secondFront, secondFront.getWidth() * 3 / 4, secondFront.getHeight() / 2, Color.GREEN);
 				BufferedImage secondBack = renderer.renderImage(3);
 				assertColorMatches(secondBack, secondBack.getWidth() / 4, secondBack.getHeight() / 2, Color.WHITE);
-				assertColorMatches(secondBack, secondBack.getWidth() * 3 / 4, secondBack.getHeight() / 2, Color.WHITE);
+				assertColorMatches(secondBack, secondBack.getWidth() * 3 / 4, secondBack.getHeight() / 2, Color.YELLOW);
 			}
 		}
 	}
@@ -175,12 +180,12 @@ public class PdfImposerTest {
 		int[][] frontOrders = {
 				{4, 1},
 				{1, 4, 8, 5},
-				{4, 1, 8, 5, 12, 9, 16, 13}
+				{16, 1, 14, 3, 12, 5, 10, 7}
 		};
 		int[][] backOrders = {
 				{3, 2},
 				{2, 3, 7, 6},
-				{3, 2, 7, 6, 11, 10, 15, 14}
+				{15, 2, 13, 4, 11, 6, 9, 8}
 		};
 		int[] pageCounts = {2, 4, 8};
 		int[] columns = {2, 2, 4};
@@ -233,17 +238,18 @@ public class PdfImposerTest {
 
 	@Test
 	public void ordersTwoUpPagesAcrossAllSheetsInConfiguredFolio() throws Exception {
+		// 2-up booklet: sheets nest within the folio (saddle-stitch imposition).
 		int[][] frontOrders = {
-				{4, 1},
-				{8, 5},
-				{12, 9},
-				{16, 13}
+				{16, 1},
+				{14, 3},
+				{12, 5},
+				{10, 7}
 		};
 		int[][] backOrders = {
-				{3, 2},
-				{7, 6},
-				{11, 10},
-				{15, 14}
+				{15, 2},
+				{13, 4},
+				{11, 6},
+				{9, 8}
 		};
 
 		try (PDDocument sourceDocument = new PDDocument()) {
@@ -270,12 +276,12 @@ public class PdfImposerTest {
 	@Test
 	public void ordersPagesAcrossIndependentFourUpSections() throws Exception {
 		int[][] frontOrders = {
-				{1, 4, 8, 5},
-				{9, 12, 16, 13}
+				{1, 4, 16, 13},
+				{5, 8, 12, 9}
 		};
 		int[][] backOrders = {
-				{2, 3, 7, 6},
-				{10, 11, 15, 14}
+				{2, 3, 15, 14},
+				{6, 7, 11, 10}
 		};
 
 		try (PDDocument sourceDocument = new PDDocument()) {
@@ -336,10 +342,10 @@ public class PdfImposerTest {
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
 				assertEquals(6, imposedDocument.getNumberOfPages());
 				PDFRenderer renderer = new PDFRenderer(imposedDocument);
-				assertFoldOrder(renderer.renderImage(0), new int[] {1, 4, 8, 5}, 2, 2);
-				assertFoldOrder(renderer.renderImage(1), new int[] {2, 3, 7, 6}, 2, 2);
-				assertFoldOrder(renderer.renderImage(2), new int[] {9, 12, 16, 13}, 2, 2);
-				assertFoldOrder(renderer.renderImage(3), new int[] {10, 11, 15, 14}, 2, 2);
+				assertFoldOrder(renderer.renderImage(0), new int[] {1, 4, 16, 13}, 2, 2);
+				assertFoldOrder(renderer.renderImage(1), new int[] {2, 3, 15, 14}, 2, 2);
+				assertFoldOrder(renderer.renderImage(2), new int[] {5, 8, 12, 9}, 2, 2);
+				assertFoldOrder(renderer.renderImage(3), new int[] {6, 7, 11, 10}, 2, 2);
 				assertFoldOrder(renderer.renderImage(4), new int[] {17, 20, 0, 0}, 2, 2);
 				assertFoldOrder(renderer.renderImage(5), new int[] {18, 19, 0, 0}, 2, 2);
 			}
@@ -349,12 +355,12 @@ public class PdfImposerTest {
 	@Test
 	public void ordersEightUpPagesAcrossFourIndependentSectionsAndTheirSheets() throws Exception {
 		int[][] frontOrders = {
-				{4, 1, 8, 5, 12, 9, 16, 13},
-				{20, 17, 24, 21, 28, 25, 32, 29}
+				{16, 1, 14, 3, 12, 5, 10, 7},
+				{32, 17, 30, 19, 28, 21, 26, 23}
 		};
 		int[][] backOrders = {
-				{3, 2, 7, 6, 11, 10, 15, 14},
-				{19, 18, 23, 22, 27, 26, 31, 30}
+				{15, 2, 13, 4, 11, 6, 9, 8},
+				{31, 18, 29, 20, 27, 22, 25, 24}
 		};
 
 		try (PDDocument sourceDocument = new PDDocument()) {
@@ -393,10 +399,10 @@ public class PdfImposerTest {
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
 				assertEquals(4, imposedDocument.getNumberOfPages());
 				PDFRenderer renderer = new PDFRenderer(imposedDocument);
-				assertFoldOrder(renderer.renderImage(0), new int[] {4, 1, 8, 5, 12, 9, 16, 13}, 4, 2);
-				assertFoldOrder(renderer.renderImage(1), new int[] {3, 2, 7, 6, 11, 10, 15, 14}, 4, 2);
-				assertFoldOrder(renderer.renderImage(2), new int[] {20, 17, 0, 0, 0, 0, 0, 0}, 4, 2);
-				assertFoldOrder(renderer.renderImage(3), new int[] {19, 18, 0, 0, 0, 0, 0, 0}, 4, 2);
+				assertFoldOrder(renderer.renderImage(0), new int[] {16, 1, 14, 3, 12, 5, 10, 7}, 4, 2);
+				assertFoldOrder(renderer.renderImage(1), new int[] {15, 2, 13, 4, 11, 6, 9, 8}, 4, 2);
+				assertFoldOrder(renderer.renderImage(2), new int[] {0, 17, 0, 19, 0, 0, 0, 0}, 4, 2);
+				assertFoldOrder(renderer.renderImage(3), new int[] {0, 18, 0, 20, 0, 0, 0, 0}, 4, 2);
 			}
 		}
 	}
