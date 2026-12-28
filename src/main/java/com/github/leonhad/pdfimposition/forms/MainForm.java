@@ -9,10 +9,14 @@ import java.awt.Rectangle;
 import java.awt.event.MouseWheelEvent;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,6 +26,7 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -37,6 +42,7 @@ import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.PDFRenderer;
+import com.github.leonhad.pdfimposition.PdfImposer;
 
 @Log
 public class MainForm extends JFrame {
@@ -60,11 +66,14 @@ public class MainForm extends JFrame {
 	private final JButton zoomOutButton = new JButton("-");
 	private final JButton zoomInButton = new JButton("+");
 	private final JButton fitPageButton = new JButton("Fit page");
+	private final JButton saveTwoUpButton = new JButton("Save 2-up PDF");
 
 	private int currentPage;
 	private double zoomFactor = 1.0;
 	private volatile int renderVersion;
 	private volatile boolean disposed;
+	private boolean savingTwoUp;
+	private Path sourcePath;
 	private PDDocument document;
 	private PDFRenderer renderer;
 
@@ -93,15 +102,18 @@ public class MainForm extends JFrame {
 		zoomOutButton.setEnabled(false);
 		zoomInButton.setEnabled(false);
 		fitPageButton.setEnabled(false);
+		saveTwoUpButton.setEnabled(false);
 		zoomOutButton.setToolTipText("Zoom out");
 		zoomInButton.setToolTipText("Zoom in");
 		zoomOutButton.addActionListener(event -> setZoomFactor(zoomFactor - 0.25));
 		zoomInButton.addActionListener(event -> setZoomFactor(zoomFactor + 0.25));
 		fitPageButton.addActionListener(event -> fitPageToViewport());
+		saveTwoUpButton.addActionListener(event -> chooseTwoUpOutput());
 		navigation.add(previousButton);
 		navigation.add(pageNumber);
 		navigation.add(nextButton);
 		navigation.add(fitPageButton);
+		navigation.add(saveTwoUpButton);
 		navigation.add(zoomOutButton);
 		navigation.add(zoomPercentage);
 		navigation.add(zoomInButton);
@@ -113,6 +125,7 @@ public class MainForm extends JFrame {
 		}
 
 		try {
+			sourcePath = Path.of(args[0]).toAbsolutePath().normalize();
 			document = Loader.loadPDF(new RandomAccessReadBufferedFile(args[0]));
 			renderer = new PDFRenderer(document);
 			if (document.getNumberOfPages() == 0) {
@@ -279,6 +292,7 @@ public class MainForm extends JFrame {
 		zoomOutButton.setEnabled(zoomFactor > MIN_ZOOM);
 		zoomInButton.setEnabled(zoomFactor < MAX_ZOOM);
 		fitPageButton.setEnabled(!pageViews.isEmpty());
+		saveTwoUpButton.setEnabled(!pageViews.isEmpty() && !savingTwoUp);
 	}
 
 	private void handleZoomWheel(MouseWheelEvent event) {
@@ -320,6 +334,78 @@ public class MainForm extends JFrame {
 		double widthScale = (double) availableWidth / pageView.getIcon().getIconWidth();
 		double heightScale = (double) availableHeight / pageView.getIcon().getIconHeight();
 		setZoomFactor(zoomFactor * Math.min(widthScale, heightScale));
+	}
+
+	private void chooseTwoUpOutput() {
+		JFileChooser chooser = new JFileChooser();
+		String sourceName = sourcePath.getFileName().toString();
+		int extensionIndex = sourceName.lastIndexOf('.');
+		if (extensionIndex > 0) {
+			sourceName = sourceName.substring(0, extensionIndex);
+		}
+		chooser.setSelectedFile(sourcePath.resolveSibling(sourceName + "-2-up.pdf").toFile());
+		if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+			return;
+		}
+
+		File outputFile = chooser.getSelectedFile();
+		if (!outputFile.getName().toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+			outputFile = new File(outputFile.getPath() + ".pdf");
+		}
+
+		Path outputPath = outputFile.toPath().toAbsolutePath().normalize();
+		boolean sameAsSource = outputPath.equals(sourcePath);
+		try {
+			if (!sameAsSource && Files.exists(outputPath)) {
+				sameAsSource = Files.isSameFile(outputPath, sourcePath);
+			}
+		} catch (IOException e) {
+			showError(e.getMessage());
+			return;
+		}
+		if (sameAsSource) {
+			showError("Choose a different file so the loaded PDF is not overwritten.");
+			return;
+		}
+		if (Files.exists(outputPath) && JOptionPane.showConfirmDialog(this,
+				"Replace the existing file?", getTitle(), JOptionPane.YES_NO_OPTION,
+				JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) {
+			return;
+		}
+
+		saveTwoUpPdf(outputFile);
+	}
+
+	private void saveTwoUpPdf(File outputFile) {
+		savingTwoUp = true;
+		saveTwoUpButton.setText("Saving...");
+		updatePageControls();
+		PDDocument sourceDocument = document;
+		renderExecutor.execute(() -> {
+			Exception failure = null;
+			try (PDDocument imposedDocument = PdfImposer.createTwoUpDocument(sourceDocument)) {
+				imposedDocument.save(outputFile);
+			} catch (Exception e) {
+				failure = e;
+			}
+
+			Exception saveFailure = failure;
+			SwingUtilities.invokeLater(() -> {
+				savingTwoUp = false;
+				saveTwoUpButton.setText("Save 2-up PDF");
+				updatePageControls();
+				if (disposed) {
+					return;
+				}
+				if (saveFailure != null) {
+					log.log(Level.SEVERE, saveFailure.getMessage(), saveFailure);
+					showError(saveFailure.getMessage());
+				} else {
+					JOptionPane.showMessageDialog(this, "Saved 2-up PDF to " + outputFile,
+							getTitle(), JOptionPane.INFORMATION_MESSAGE);
+				}
+			});
+		});
 	}
 
 	private void updatePageViewSizes() {
