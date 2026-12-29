@@ -124,6 +124,7 @@ public class MainForm extends JFrame {
 			ImpositionSettings.GripperEdge.values());
 	private final JSpinner gripperWidthMm = millimeterSpinner(15.0);
 	private final JCheckBox registrationMarks = new JCheckBox("Registration marks and color bars");
+	private final JCheckBox collationMarks = new JCheckBox("Collation marks");
 	private final JCheckBox creepEnabled = new JCheckBox("Creep compensation");
 	private final JSpinner creepPerSheetMm = millimeterSpinner(0.1);
 
@@ -513,6 +514,7 @@ public class MainForm extends JFrame {
 		addOptionRow(finishingPanel, "Gripper edge", gripperEdge);
 		addOptionRow(finishingPanel, "Gripper width (mm)", gripperWidthMm);
 		addOptionRow(finishingPanel, "", registrationMarks);
+		addOptionRow(finishingPanel, "", collationMarks);
 		addOptionRow(finishingPanel, "", creepEnabled);
 		addOptionRow(finishingPanel, "Creep per sheet (mm)", creepPerSheetMm);
 		options.add(finishingPanel);
@@ -524,6 +526,8 @@ public class MainForm extends JFrame {
 		bleedEnabled.setToolTipText("Extend source page bleed to the edge of each imposed position.");
 		gripperEnabled.setToolTipText("Keep all page content clear of the press gripper edge.");
 		registrationMarks.setToolTipText("Add registration crosses and CMYK color bars in reserved sheet margins.");
+		collationMarks.setToolTipText(
+				"Add stepped bars at the creep-opened section divisions to identify each folio/signature.");
 		creepEnabled.setToolTipText("Offset pages progressively within each folio section to compensate for fold creep.");
 		return options;
 	}
@@ -581,6 +585,7 @@ public class MainForm extends JFrame {
 				.gripper(gripperEnabled.isSelected(), millimetersToPoints(spinnerValue(gripperWidthMm)),
 						(ImpositionSettings.GripperEdge) gripperEdge.getSelectedItem())
 				.registrationMarks(registrationMarks.isSelected())
+				.collationMarks(collationMarks.isSelected())
 				.creepCompensation(creepEnabled.isSelected(), millimetersToPoints(spinnerValue(creepPerSheetMm)))
 				.build();
 	}

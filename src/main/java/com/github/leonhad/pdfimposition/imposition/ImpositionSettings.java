@@ -33,6 +33,7 @@ public final class ImpositionSettings {
 	private final double gripperWidth;
 	private final GripperEdge gripperEdge;
 	private final boolean registrationMarks;
+	private final boolean collationMarks;
 	private final boolean creepCompensation;
 	private final double creepPerSheet;
 
@@ -73,6 +74,7 @@ public final class ImpositionSettings {
 		gripperWidth = builder.gripperWidth;
 		gripperEdge = builder.gripperEdge;
 		registrationMarks = builder.registrationMarks;
+		collationMarks = builder.collationMarks;
 		creepCompensation = builder.creepCompensation;
 		creepPerSheet = builder.creepPerSheet;
 	}
@@ -153,6 +155,10 @@ public final class ImpositionSettings {
 		return registrationMarks;
 	}
 
+	public boolean isCollationMarks() {
+		return collationMarks;
+	}
+
 	public boolean isCreepCompensation() {
 		return creepCompensation;
 	}
@@ -179,6 +185,7 @@ public final class ImpositionSettings {
 		private double gripperWidth = 42.52;
 		private GripperEdge gripperEdge = GripperEdge.BOTTOM;
 		private boolean registrationMarks;
+		private boolean collationMarks;
 		private boolean creepCompensation;
 		private double creepPerSheet = 0.284;
 
@@ -239,6 +246,11 @@ public final class ImpositionSettings {
 
 		public Builder registrationMarks(boolean enabled) {
 			registrationMarks = enabled;
+			return this;
+		}
+
+		public Builder collationMarks(boolean enabled) {
+			collationMarks = enabled;
 			return this;
 		}
 

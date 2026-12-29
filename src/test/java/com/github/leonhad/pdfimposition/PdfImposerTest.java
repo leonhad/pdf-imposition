@@ -13,6 +13,7 @@ import org.junit.Test;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.github.leonhad.pdfimposition.imposition.ImpositionLayout;
@@ -600,6 +601,227 @@ public class PdfImposerTest {
 		}
 	}
 
+	@Test
+	public void collationMarksStepByFolioAndShareTheSameHeightWithinAFolio() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 33; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.collationMarks(true)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(18, imposedDocument.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				double[] folioHeights = new double[3];
+				for (int outputPage = 0; outputPage < 18; outputPage++) {
+					double[] mark = blackBarCenter(renderer.renderImage(outputPage), 0, 40);
+					assertEquals("collation mark x on page " + outputPage, 396, mark[0], 1.5);
+					int folioIndex = outputPage / 8;
+					if (folioHeights[folioIndex] == 0) {
+						folioHeights[folioIndex] = mark[1];
+					} else {
+						assertEquals("collation mark height on page " + outputPage,
+								folioHeights[folioIndex], mark[1], 0.5);
+					}
+				}
+				// Successive folios step upward by 8 pt, forming a vertical staircase.
+				assertEquals(folioHeights[0] - 8, folioHeights[1], 1.0);
+				assertEquals(folioHeights[1] - 8, folioHeights[2], 1.0);
+			}
+		}
+	}
+
+	@Test
+	public void collationMarksReserveMarginAndAvoidRegistrationColorBars() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.registrationMarks(true)
+					.collationMarks(true)
+					.gripper(true, 24, ImpositionSettings.GripperEdge.BOTTOM)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				BufferedImage front = new PDFRenderer(imposedDocument).renderImage(0);
+				// Color bars occupy the top band, so the collation bar uses the bottom band.
+				double[] mark = blackBarCenter(front, 560, 580);
+				assertEquals(396, mark[0], 1.5);
+			}
+		}
+	}
+
+	@Test
+	public void collationMarksFollowCreepPositionOfTheVerticalDivision() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings withCreep = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.creepCompensation(true, 2)
+					.collationMarks(true)
+					.build();
+			ImpositionSettings withoutCreep = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.collationMarks(true)
+					.build();
+
+			try (PDDocument imposed = PdfImposer.createImposedDocument(sourceDocument, withCreep);
+					PDDocument plain = PdfImposer.createImposedDocument(sourceDocument, withoutCreep)) {
+				BufferedImage creptImage = new PDFRenderer(imposed).renderImage(0);
+				double[] crept = blackBarCenter(creptImage, 0, 24);
+				double[] bare = blackBarCenter(new PDFRenderer(plain).renderImage(0), 0, 24);
+				assertEquals(402, crept[0], 1.5);
+				assertEquals(396, bare[0], 1.5);
+				assertEquals(bare[1], crept[1], 0.5);
+				int barWidth = 0;
+				for (int x = 380; x < 420; x++) {
+					Color color = new Color(creptImage.getRGB(x, 19));
+					if (color.getRed() < 60 && color.getGreen() < 60 && color.getBlue() < 60) {
+						barWidth++;
+					}
+				}
+				assertEquals("collation bar width", 6, barWidth);
+			}
+		}
+	}
+
+	@Test
+	public void collationMarksUseVerticalAndHorizontalCreepDivisionsInFourUp() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(4)
+					.folioSections(4)
+					.creepCompensation(true, 2)
+					.collationMarks(true)
+					.build();
+
+			try (PDDocument imposed = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				BufferedImage front = new PDFRenderer(imposed).renderImage(0);
+				double[] vertical = blackBarCenter(front, 0, 24);
+				assertEquals(402, vertical[0], 1.5);
+				double[] horizontal = blackBarCenter(front, 0, 24, 280, 320);
+				assertEquals(14, horizontal[0], 1.5);
+				assertEquals(299, horizontal[1], 1.5);
+			}
+		}
+	}
+
+	@Test
+	public void collationMarksFollowColumnCreepDivisionsInBothEightUpRows() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(8)
+					.folioSections(4)
+					.creepCompensation(true, 2)
+					.collationMarks(true)
+					.build();
+
+			try (PDDocument imposed = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				BufferedImage front = new PDFRenderer(imposed).renderImage(0);
+				// Top-left, top-right, bottom-left and bottom-right sections each have one mark
+				// at their own creep division; there is no mark between sections at center.
+				int[] topX = {212, 582};
+				int[] bottomX = {214, 588};
+				for (int i = 0; i < topX.length; i++) {
+					double[] top = blackBarCenter(front, topX[i] - 10, topX[i] + 10, 0, 24);
+					assertEquals("top section mark " + i, topX[i], top[0], 1.5);
+					double[] bottom = blackBarCenter(front, bottomX[i] - 10, bottomX[i] + 10,
+							front.getHeight() - 24, front.getHeight());
+					assertEquals("bottom section mark " + i, bottomX[i], bottom[0], 1.5);
+				}
+				assertNoBlackPixels(front, 370, 430, 0, 24);
+				assertNoBlackPixels(front, 370, 430, front.getHeight() - 24, front.getHeight());
+			}
+		}
+	}
+
+	@Test
+	public void collationMarksStepInBothEightUpBandsAcrossFolios() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 17; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(8)
+					.folioSections(4)
+					.collationMarks(true)
+					.build();
+
+			try (PDDocument imposed = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(4, imposed.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposed);
+				double[] firstTop = blackBarCenter(renderer.renderImage(0), 0, 40);
+				double[] secondTop = blackBarCenter(renderer.renderImage(2), 0, 40);
+				assertEquals(firstTop[1] - 8, secondTop[1], 1.0);
+				BufferedImage first = renderer.renderImage(0);
+				double[] firstBottom = blackBarCenter(first, 0, first.getWidth(),
+						first.getHeight() - 40, first.getHeight());
+				BufferedImage second = renderer.renderImage(2);
+				double[] secondBottom = blackBarCenter(second, 0, second.getWidth(),
+						second.getHeight() - 40, second.getHeight());
+				assertEquals(firstBottom[1] + 8, secondBottom[1], 1.0);
+			}
+		}
+	}
+
+	@Test
+	public void collationMarksStepAcrossFoliosOnVerticalAndHorizontalDivisions() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 33; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(4)
+					.folioSections(4)
+					.creepCompensation(true, 2)
+					.collationMarks(true)
+					.build();
+
+			try (PDDocument imposed = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(10, imposed.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposed);
+				for (int folio = 0; folio < 3; folio++) {
+					int page = folio == 2 ? 8 : folio * 4;
+					BufferedImage image = renderer.renderImage(page);
+					double[] vertical = blackBarCenter(image, 0, 40);
+					assertEquals("vertical division x in folio " + folio, 410, vertical[0], 1.5);
+					assertEquals("vertical staircase y in folio " + folio,
+							34 - folio * 8, vertical[1], 1.5);
+					double[] horizontal = blackBarCenter(image, 0, 40, 275, 305);
+					assertEquals("horizontal staircase x in folio " + folio,
+							30 - folio * 8, horizontal[0], 1.5);
+					assertEquals("horizontal division y in folio " + folio,
+							292, horizontal[1], 1.5);
+				}
+			}
+		}
+	}
+
 	@Test(expected = IllegalArgumentException.class)
 	public void rejectsSixteenPagesPerSheet() {
 		ImpositionSettings.builder().pagesPerSheet(16).build();
@@ -910,5 +1132,38 @@ public class PdfImposerTest {
 				Math.abs(actual.getRed() - expected.getRed()) < 16
 						&& Math.abs(actual.getGreen() - expected.getGreen()) < 16
 						&& Math.abs(actual.getBlue() - expected.getBlue()) < 16);
+	}
+
+	private double[] blackBarCenter(BufferedImage image, int yMin, int yMax) {
+		return blackBarCenter(image, 0, image.getWidth(), yMin, yMax);
+	}
+
+	private double[] blackBarCenter(BufferedImage image, int xMin, int xMax, int yMin, int yMax) {
+		double sumX = 0;
+		double sumY = 0;
+		int count = 0;
+		for (int y = yMin; y < Math.min(yMax, image.getHeight()); y++) {
+			for (int x = xMin; x < Math.min(xMax, image.getWidth()); x++) {
+				Color color = new Color(image.getRGB(x, y));
+				if (color.getRed() < 60 && color.getGreen() < 60 && color.getBlue() < 60) {
+					sumX += x;
+					sumY += y;
+					count++;
+				}
+			}
+		}
+		assertTrue("Expected a black collation bar in x [" + xMin + ", " + xMax + "), y ["
+				+ yMin + ", " + yMax + ")", count > 0);
+		return new double[] {sumX / count, sumY / count};
+	}
+
+	private void assertNoBlackPixels(BufferedImage image, int xMin, int xMax, int yMin, int yMax) {
+		for (int y = yMin; y < Math.min(yMax, image.getHeight()); y++) {
+			for (int x = xMin; x < Math.min(xMax, image.getWidth()); x++) {
+				Color color = new Color(image.getRGB(x, y));
+				assertFalse("Unexpected black collation bar at (" + x + ", " + y + ")",
+						color.getRed() < 60 && color.getGreen() < 60 && color.getBlue() < 60);
+			}
+		}
 	}
 }
