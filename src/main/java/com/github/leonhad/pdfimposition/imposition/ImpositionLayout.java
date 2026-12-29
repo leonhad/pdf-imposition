@@ -14,6 +14,9 @@ public final class ImpositionLayout {
 
 	public static int getFolioPageIndex(int folioStart, int pagesPerFolio, int pagesPerSide,
 			int sheetInFolio, int side, int slot, int columns, int rows) {
+		if (pagesPerSide == 8) {
+			return getEightUpPageIndex(folioStart, pagesPerFolio, sheetInFolio, side, slot, columns, rows);
+		}
 		SectionPosition position = getSectionPosition(pagesPerSide, columns, rows, slot);
 		int sectionCount = getSectionCount(pagesPerSide);
 		int nestLevel = sheetInFolio * sectionCount + position.sectionIndex;
@@ -25,6 +28,49 @@ public final class ImpositionLayout {
 		}
 		return getSectionPageIndex(folioStart, pagesPerFolio, pagesPerSide, position.sectionIndex,
 				nestLevel, effectiveSide, position.slotInSection);
+	}
+
+	/**
+	 * Fixed 8-up (4x2) booklet layout.
+	 * Front: [5,12,9,8, 4,13,16,1]  Back: [6,11,10,7, 3,14,15,2] (1-based within a 16-page folio).
+	 * Top row is intended to be rotated 180 degrees when rendered.
+	 */
+	private static int getEightUpPageIndex(int folioStart, int pagesPerFolio, int sheetInFolio,
+			int side, int slot, int columns, int rows) {
+		if (columns != 4 || rows != 2 || slot < 0 || slot >= 8 || (side != 0 && side != 1)) {
+			throw new IllegalArgumentException("8-up layout requires a 4x2 grid and a valid side and slot.");
+		}
+		int[] nestBySlot = {2, 2, 3, 3, 1, 1, 0, 0};
+		// kind: 0=low1, 1=low2, 2=high1, 3=high2
+		int[] kindFront = {0, 3, 2, 1, 1, 2, 3, 0};
+		int[] kindBack = {1, 2, 3, 0, 0, 3, 2, 1};
+		boolean[] frontUseBackSide = {false, false, true, true, true, true, false, false};
+		boolean[] backUseBackSide = {true, true, false, false, false, false, true, true};
+		int nestLevel = sheetInFolio * 4 + nestBySlot[slot];
+		int kind = side == 0 ? kindFront[slot] : kindBack[slot];
+		boolean useBackSidePage = side == 0 ? frontUseBackSide[slot] : backUseBackSide[slot];
+		int pageSide = useBackSidePage ? 1 : 0;
+		return getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, pageSide, kind);
+	}
+
+	public static int getNestedPageIndexByKind(int folioStart, int pagesPerFolio, int nestLevel,
+			int side, int kind) {
+		int low1 = folioStart + 2 * nestLevel;
+		int low2 = folioStart + 2 * nestLevel + 1;
+		int high1 = folioStart + pagesPerFolio - 2 - 2 * nestLevel;
+		int high2 = folioStart + pagesPerFolio - 1 - 2 * nestLevel;
+		switch (kind) {
+			case 0:
+				return low1;
+			case 1:
+				return low2;
+			case 2:
+				return high1;
+			case 3:
+				return high2;
+			default:
+				throw new IllegalArgumentException("Unknown page kind.");
+		}
 	}
 
 	/**

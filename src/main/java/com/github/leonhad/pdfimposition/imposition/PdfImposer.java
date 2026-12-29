@@ -98,21 +98,42 @@ public final class PdfImposer {
 
 				try (PDPageContentStream contentStream = new PDPageContentStream(outputDocument, outputPage)) {
 					for (int slot = 0; slot < pagesPerSide; slot++) {
-						int sectionOnSheet = ImpositionLayout.getSectionIndex(pagesPerSide, grid[0], grid[1], slot);
-						int slotInSection = ImpositionLayout.getSectionSlot(pagesPerSide, grid[0], grid[1], slot);
-						int sectionInFolio = sheetInFolio * sectionsPerSheet + sectionOnSheet;
-						if (sectionInFolio >= sectionsPerFolio) {
-							continue;
-						}
-						// Nest the whole folio as one saddle-stitch signature across sheets/sections,
-						// matching 2-up booklet ordering (sectionsPerFolio controls folio size).
-						int nestLevel = sectionInFolio;
 						int column = slot % grid[0];
 						int row = slot / grid[0];
-						boolean rightColumn = pagesPerSide == 4 && column == grid[0] - 1;
-						int sourceSide = rightColumn ? (1 - side) : side;
-						int sourcePageIndex = ImpositionLayout.getSectionPageIndex(folioStart, pagesPerFolio,
-								pagesPerSide, sectionOnSheet, nestLevel, sourceSide, slotInSection);
+						int sourceSide;
+						int sourcePageIndex;
+						boolean rotate180 = false;
+
+						if (pagesPerSide == 8) {
+							// 8-up: fixed booklet layout (4x2). Top row is rotated 180?.
+							// Front: [5,12,9,8, 4,13,16,1]  Back: [6,11,10,7, 3,14,15,2] (1-based, 16-page folio)
+							int[] nestBySlot = {2, 2, 3, 3, 1, 1, 0, 0};
+							// kind: 0=low1,1=low2,2=high1,3=high2
+							int[] kindFront = {0, 3, 2, 1, 1, 2, 3, 0};
+							int[] kindBack  = {1, 2, 3, 0, 0, 3, 2, 1};
+							int nestLevel = sheetInFolio * 4 + nestBySlot[slot];
+							if (nestLevel >= sectionsPerFolio) {
+								continue;
+							}
+							int kind = side == 0 ? kindFront[slot] : kindBack[slot];
+							sourcePageIndex = ImpositionLayout.getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, 0, kind);
+							rotate180 = row == 0; // top row rotated 180?
+						} else {
+							int sectionOnSheet = ImpositionLayout.getSectionIndex(pagesPerSide, grid[0], grid[1], slot);
+							int slotInSection = ImpositionLayout.getSectionSlot(pagesPerSide, grid[0], grid[1], slot);
+							int sectionInFolio = sheetInFolio * sectionsPerSheet + sectionOnSheet;
+							if (sectionInFolio >= sectionsPerFolio) {
+								continue;
+							}
+							// Nest the whole folio as one saddle-stitch signature across sheets/sections,
+							// matching 2-up booklet ordering (sectionsPerFolio controls folio size).
+							int nestLevel = sectionInFolio;
+							boolean rightColumn = pagesPerSide == 4 && column == grid[0] - 1;
+							sourceSide = rightColumn ? (1 - side) : side;
+							sourcePageIndex = ImpositionLayout.getSectionPageIndex(folioStart, pagesPerFolio,
+									pagesPerSide, sectionOnSheet, nestLevel, sourceSide, slotInSection);
+							rotate180 = rightColumn;
+						}
 						if (sourcePageIndex < 0 || sourcePageIndex >= sourceDocument.getNumberOfPages()) {
 							continue;
 						}
@@ -141,7 +162,7 @@ public final class PdfImposer {
 							double creep = settings.getCreepPerSheet() * sheetInFolio;
 							x += column < grid[0] / 2.0 ? -creep : creep;
 						}
-						boolean invert = (side == 1 && settings.isInvertedBack()) || rightColumn;
+						boolean invert = (side == 1 && settings.isInvertedBack()) || rotate180;
 						drawImposedPage(contentStream, pageForm, cellX, cellY, cellWidth, cellHeight,
 								x, y, scale, invert, rotatePage);
 					}
