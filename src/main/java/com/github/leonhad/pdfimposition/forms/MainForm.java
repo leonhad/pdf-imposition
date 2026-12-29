@@ -112,10 +112,10 @@ public class MainForm extends JFrame {
 	private final JRadioButton pagesPerSheet4 = new JRadioButton("4 pages");
 	private final JRadioButton pagesPerSheet8 = new JRadioButton("8 pages");
 	private final JSpinner folioSections = new JSpinner(new SpinnerNumberModel(4, 1, 32, 1));
-	private final JComboBox<String> backOrientation = new JComboBox<>(new String[] {"Normal", "Inverted (upside down)"});
+	private final JComboBox<String> backOrientation = new JComboBox<>(new String[] {"Normal", "Inverted (rotated 180°)"});
 	private final JCheckBox foldingGuides = new JCheckBox("Add folding guides");
 	private final JCheckBox bleedEnabled = new JCheckBox("Include bleed");
-	private final JSpinner bleedMm = millimeterSpinner(3.0);
+	private final JSpinner bleedMm = millimeterSpinner(5.0);
 	private final JCheckBox gripperEnabled = new JCheckBox("Reserve gripper zone");
 	private final JComboBox<ImpositionSettings.GripperEdge> gripperEdge = new JComboBox<>(
 			ImpositionSettings.GripperEdge.values());

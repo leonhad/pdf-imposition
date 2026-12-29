@@ -485,7 +485,41 @@ public class PdfImposerTest {
 				BufferedImage front = renderer.renderImage(0);
 				BufferedImage back = renderer.renderImage(1);
 				assertColorEquals(front, 32, 80, Color.WHITE);
+				// 180° rotation moves the top-left marker to bottom-right (not a vertical or horizontal flip).
 				assertColorEquals(back, back.getWidth() - 32, back.getHeight() - 80, Color.RED);
+				assertColorEquals(back, back.getWidth() / 2 + 32, back.getHeight() - 80, Color.WHITE);
+				assertColorEquals(back, back.getWidth() - 32, 80, Color.WHITE);
+			}
+		}
+	}
+
+	@Test
+	public void invertedBackRotatesEightUpPagesByAnotherHalfTurn() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				if (page == 1 || page == 5) {
+					addTopLeftMarkerPage(sourceDocument);
+				} else {
+					addColorPage(sourceDocument, Color.WHITE, false);
+				}
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(8)
+					.folioSections(4)
+					.invertedBack(true)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				BufferedImage back = renderer.renderImage(1);
+				// Back layout: [6,11,10,7, 3,14,15,2] (top row also rotated 180° by the 8-up layout).
+				// Page 6 (top-left cell): layout 180° + inverted back 180° = original orientation.
+				assertColorEquals(back, 16, 40, Color.RED);
+				assertColorEquals(back, 182, 266, Color.WHITE);
+				// Page 2 (bottom-right cell): only inverted back 180°, marker moves to bottom-right.
+				assertColorEquals(back, 776, 572, Color.RED);
+				assertColorEquals(back, 610, 346, Color.WHITE);
 			}
 		}
 	}

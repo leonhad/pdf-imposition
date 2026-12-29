@@ -162,7 +162,9 @@ public final class PdfImposer {
 							double creep = settings.getCreepPerSheet() * sheetInFolio;
 							x += column < grid[0] / 2.0 ? -creep : creep;
 						}
-						boolean invert = (side == 1 && settings.isInvertedBack()) || rotate180;
+						// Inverted back = 180° rotation of every back-side page; combine with
+						// layout-driven 180° rotations as an additional (XOR) half-turn.
+						boolean invert = rotate180 ^ (side == 1 && settings.isInvertedBack());
 						drawImposedPage(contentStream, pageForm, cellX, cellY, cellWidth, cellHeight,
 								x, y, scale, invert, rotatePage);
 					}
