@@ -95,6 +95,7 @@ public class PdfImposerTest {
 				ImpositionSettings settings = ImpositionSettings.builder()
 						.pagesPerSheet(pagesPerSheet[layout])
 						.folioSections(4)
+						.equalFlyleaves(false)
 						.build();
 				try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
 					assertEquals(expectedSheetCounts[layout] * 2, imposedDocument.getNumberOfPages());
@@ -125,6 +126,7 @@ public class PdfImposerTest {
 			ImpositionSettings settings = ImpositionSettings.builder()
 					.pagesPerSheet(8)
 					.folioSections(3)
+					.equalFlyleaves(false)
 					.build();
 
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
@@ -152,6 +154,7 @@ public class PdfImposerTest {
 					.sheetSize(792, 612)
 					.pagesPerSheet(2)
 					.folioSections(4)
+					.equalFlyleaves(false)
 					.build();
 
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
@@ -171,7 +174,7 @@ public class PdfImposerTest {
 				assertColorMatches(secondFront, secondFront.getWidth() / 4, secondFront.getHeight() / 2, Color.WHITE);
 				assertColorMatches(secondFront, secondFront.getWidth() * 3 / 4, secondFront.getHeight() / 2, Color.GREEN);
 				BufferedImage secondBack = renderer.renderImage(3);
-				assertColorMatches(secondBack, secondBack.getWidth() / 4, secondBack.getHeight() / 2, Color.WHITE);
+				assertColorMatches(secondBack, secondBack.getWidth() / 4, secondBack.getHeight() / 2, Color.MAGENTA);
 				assertColorMatches(secondBack, secondBack.getWidth() * 3 / 4, secondBack.getHeight() / 2, Color.YELLOW);
 			}
 		}
@@ -339,6 +342,7 @@ public class PdfImposerTest {
 					.sheetSize(792, 612)
 					.pagesPerSheet(4)
 					.folioSections(4)
+					.equalFlyleaves(false)
 					.build();
 
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
@@ -396,6 +400,7 @@ public class PdfImposerTest {
 					.sheetSize(792, 612)
 					.pagesPerSheet(8)
 					.folioSections(4)
+					.equalFlyleaves(false)
 					.build();
 
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
@@ -405,6 +410,140 @@ public class PdfImposerTest {
 				assertFoldOrder(renderer.renderImage(1), new int[] {6, 11, 10, 7, 3, 14, 15, 2}, 4, 2);
 				assertFoldOrder(renderer.renderImage(2), new int[] {0, 0, 0, 0, 20, 0, 0, 17}, 4, 2);
 				assertFoldOrder(renderer.renderImage(3), new int[] {0, 0, 0, 0, 19, 0, 0, 18}, 4, 2);
+			}
+		}
+	}
+
+	@Test
+	public void splitsEmptyPagesEquallyAsFlyleavesByDefault() throws Exception {
+		int[][] frontOrders = {
+				{0, 0}, {5, 2}
+		};
+		int[][] backOrders = {
+				{6, 1}, {4, 3}
+		};
+
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 6; page++) {
+				addColorPage(sourceDocument, foldingOrderColor(page), false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(4, imposedDocument.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				for (int sheet = 0; sheet < frontOrders.length; sheet++) {
+					assertFoldOrder(renderer.renderImage(sheet * 2), frontOrders[sheet], 2, 1);
+					assertFoldOrder(renderer.renderImage(sheet * 2 + 1), backOrders[sheet], 2, 1);
+				}
+			}
+		}
+	}
+
+	@Test
+	public void placesFrontFlyleafAtTheStartOfTheBookAcrossFolios() throws Exception {
+		int[][] frontOrders = {
+				{15, 0}, {13, 2}, {11, 4}, {9, 6}, {0, 16}
+		};
+		int[][] backOrders = {
+				{14, 1}, {12, 3}, {10, 5}, {8, 7}, {0, 17}
+		};
+
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 17; page++) {
+				addColorPage(sourceDocument, foldingOrderColor(page), false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(10, imposedDocument.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				for (int sheet = 0; sheet < frontOrders.length; sheet++) {
+					assertFoldOrder(renderer.renderImage(sheet * 2), frontOrders[sheet], 2, 1);
+					assertFoldOrder(renderer.renderImage(sheet * 2 + 1), backOrders[sheet], 2, 1);
+				}
+			}
+		}
+	}
+
+	@Test
+	public void oddEmptyPagesPutTheExtraFlyleafAtTheEnd() throws Exception {
+		int[][] frontOrders = {
+				{0, 0}, {5, 2}
+		};
+		int[][] backOrders = {
+				{0, 1}, {4, 3}
+		};
+
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 5; page++) {
+				addColorPage(sourceDocument, foldingOrderColor(page), false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(4, imposedDocument.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				for (int sheet = 0; sheet < frontOrders.length; sheet++) {
+					assertFoldOrder(renderer.renderImage(sheet * 2), frontOrders[sheet], 2, 1);
+					assertFoldOrder(renderer.renderImage(sheet * 2 + 1), backOrders[sheet], 2, 1);
+				}
+			}
+		}
+	}
+
+	@Test
+	public void splitsFlyleavesInFourUpLayout() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 6; page++) {
+				addColorPage(sourceDocument, foldingOrderColor(page), false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(4)
+					.folioSections(4)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(2, imposedDocument.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				assertFoldOrder(renderer.renderImage(0), new int[] {0, 3, 0, 4}, 2, 2);
+				assertFoldOrder(renderer.renderImage(1), new int[] {1, 2, 6, 5}, 2, 2);
+			}
+		}
+	}
+
+	@Test
+	public void splitsFlyleavesInEightUpLayout() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 18; page++) {
+				addColorPage(sourceDocument, foldingOrderColor(page), false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(8)
+					.folioSections(4)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(4, imposedDocument.getNumberOfPages());
+				PDFRenderer renderer = new PDFRenderer(imposedDocument);
+				assertFoldOrder(renderer.renderImage(0), new int[] {0, 5, 2, 1, 0, 6, 9, 0}, 4, 2);
+				assertFoldOrder(renderer.renderImage(1), new int[] {0, 4, 3, 0, 0, 7, 8, 0}, 4, 2);
+				assertFoldOrder(renderer.renderImage(2), new int[] {14, 0, 18, 17, 13, 0, 0, 10}, 4, 2);
+				assertFoldOrder(renderer.renderImage(3), new int[] {15, 0, 0, 16, 12, 0, 0, 11}, 4, 2);
 			}
 		}
 	}

@@ -69,15 +69,24 @@ public final class PdfImposer {
 		PDDocument outputDocument = new PDDocument();
 		try {
 			LayerUtility layerUtility = new LayerUtility(outputDocument);
+			int sourcePageCount = sourceDocument.getNumberOfPages();
 			int pagesPerSide = settings.getPagesPerSheet();
 			int sectionsPerSheet = ImpositionLayout.getSectionCount(pagesPerSide);
 			int sectionsPerFolio = settings.getFolioSections();
 			int pagesPerFolio = PAGES_PER_SECTION * sectionsPerFolio;
 			int sheetsPerFolio = (sectionsPerFolio + sectionsPerSheet - 1) / sectionsPerSheet;
-			int folioCount = (sourceDocument.getNumberOfPages() + pagesPerFolio - 1) / pagesPerFolio;
+			int folioCount = (sourcePageCount + pagesPerFolio - 1) / pagesPerFolio;
 			int lastFolioStart = (folioCount - 1) * pagesPerFolio;
-			int lastFolioSheets = getFolioSheetCount(sourceDocument.getNumberOfPages(), lastFolioStart,
+			int lastFolioPages = sourcePageCount - lastFolioStart;
+			int lastFolioSheets = getFolioSheetCount(sourcePageCount, lastFolioStart,
 					sectionsPerSheet, sectionsPerFolio);
+			int lastFolioEmittedSections = Math.min(sectionsPerFolio, lastFolioSheets * sectionsPerSheet);
+			// Split the blank slots in the whole imposed book between its beginning and end as
+			// flyleaves (with an odd count, the extra blank page goes to the end).
+			int emittedPageCount = (folioCount - 1) * pagesPerFolio
+					+ PAGES_PER_SECTION * lastFolioEmittedSections;
+			int frontFlyleaves = settings.isEqualFlyleaves()
+					? (emittedPageCount - sourcePageCount) / 2 : 0;
 			int sheetCount = (folioCount - 1) * sheetsPerFolio + lastFolioSheets;
 			double sheetWidth = Math.max(settings.getSheetWidth(), settings.getSheetHeight());
 			double sheetHeight = Math.min(settings.getSheetWidth(), settings.getSheetHeight());
@@ -101,7 +110,7 @@ public final class PdfImposer {
 						int column = slot % grid[0];
 						int row = slot / grid[0];
 						int sourceSide;
-						int sourcePageIndex;
+						int paddedPageIndex;
 						int nestLevel;
 						boolean rotate180 = false;
 
@@ -117,7 +126,7 @@ public final class PdfImposer {
 								continue;
 							}
 							int kind = side == 0 ? kindFront[slot] : kindBack[slot];
-							sourcePageIndex = ImpositionLayout.getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, 0, kind);
+							paddedPageIndex = ImpositionLayout.getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, 0, kind);
 							rotate180 = row == 0; // top row rotated 180°
 						} else {
 							int sectionOnSheet = ImpositionLayout.getSectionIndex(pagesPerSide, grid[0], grid[1], slot);
@@ -131,11 +140,21 @@ public final class PdfImposer {
 							nestLevel = sectionInFolio;
 							boolean rightColumn = pagesPerSide == 4 && column == grid[0] - 1;
 							sourceSide = rightColumn ? (1 - side) : side;
-							sourcePageIndex = ImpositionLayout.getSectionPageIndex(folioStart, pagesPerFolio,
+							paddedPageIndex = ImpositionLayout.getSectionPageIndex(folioStart, pagesPerFolio,
 									pagesPerSide, sectionOnSheet, nestLevel, sourceSide, slotInSection);
 							rotate180 = rightColumn;
 						}
-						if (sourcePageIndex < 0 || sourcePageIndex >= sourceDocument.getNumberOfPages()) {
+						boolean lastFolio = paperSheet / sheetsPerFolio == folioCount - 1;
+						int emittedSections = lastFolio ? lastFolioEmittedSections : sectionsPerFolio;
+						// A partial folio emits only the outermost and innermost nest levels; map
+						// each folio-local slot to its ordinal in folded reading order.
+						int localSlot = paddedPageIndex - folioStart;
+						int ordinal = localSlot < 2 * emittedSections
+								? localSlot
+								: 2 * emittedSections + (localSlot - (pagesPerFolio - 2 * emittedSections));
+						int globalOrdinal = paperSheet / sheetsPerFolio * pagesPerFolio + ordinal;
+						int sourcePageIndex = globalOrdinal - frontFlyleaves;
+						if (sourcePageIndex < 0 || sourcePageIndex >= sourcePageCount) {
 							continue;
 						}
 						PageForm pageForm = sourcePageIndex == 0

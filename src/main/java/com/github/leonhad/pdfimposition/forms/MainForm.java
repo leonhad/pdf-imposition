@@ -115,6 +115,7 @@ public class MainForm extends JFrame {
 	private final JRadioButton pagesPerSheet8 = new JRadioButton("8 pages");
 	private final JSpinner folioSections = new JSpinner(new SpinnerNumberModel(4, 1, 32, 1));
 	private final JComboBox<String> backOrientation = new JComboBox<>(new String[] {"Normal", "Inverted (rotated 180°)"});
+	private final JCheckBox equalFlyleaves = new JCheckBox("Keep equal flyleaves", true);
 	private final JCheckBox foldingGuides = new JCheckBox("Add folding guides");
 	private final JCheckBox bleedEnabled = new JCheckBox("Include bleed");
 	private final JSpinner bleedMm = millimeterSpinner(5.0);
@@ -501,6 +502,7 @@ public class MainForm extends JFrame {
 		addOptionRow(layoutPanel, "Pages per sheet", pagesPerSheet);
 		addOptionRow(layoutPanel, "Sections per folio", folioSections);
 		addOptionRow(layoutPanel, "Back side", backOrientation);
+		addOptionRow(layoutPanel, "", equalFlyleaves);
 		options.add(layoutPanel);
 
 		JPanel finishingPanel = createOptionGroup("Press and finishing");
@@ -515,6 +517,8 @@ public class MainForm extends JFrame {
 		addOptionRow(finishingPanel, "Creep per sheet (mm)", creepPerSheetMm);
 		options.add(finishingPanel);
 
+		equalFlyleaves.setToolTipText(
+				"Split the empty pages needed to complete the last folio equally between the start and the end of the book.");
 		foldingGuides.setToolTipText("Draw guide lines between imposed page positions.");
 		pagesPerSheet.setToolTipText("Pages per printed side; diagrams show front and back page numbers after imposition.");
 		bleedEnabled.setToolTipText("Extend source page bleed to the edge of each imposed position.");
@@ -571,6 +575,7 @@ public class MainForm extends JFrame {
 						millimetersToPoints(spinnerValue(marginBottomMm)),
 						millimetersToPoints(spinnerValue(marginLeftMm)))
 				.invertedBack(backOrientation.getSelectedIndex() == 1)
+				.equalFlyleaves(equalFlyleaves.isSelected())
 				.foldingGuides(foldingGuides.isSelected())
 				.bleed(bleedEnabled.isSelected(), millimetersToPoints(spinnerValue(bleedMm)))
 				.gripper(gripperEnabled.isSelected(), millimetersToPoints(spinnerValue(gripperWidthMm)),

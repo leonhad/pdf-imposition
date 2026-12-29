@@ -25,6 +25,7 @@ public final class ImpositionSettings {
 	private final double marginBottom;
 	private final double marginLeft;
 	private final boolean invertedBack;
+	private final boolean equalFlyleaves;
 	private final boolean foldingGuides;
 	private final boolean bleedEnabled;
 	private final double bleed;
@@ -64,6 +65,7 @@ public final class ImpositionSettings {
 		marginBottom = builder.marginBottom;
 		marginLeft = builder.marginLeft;
 		invertedBack = builder.invertedBack;
+		equalFlyleaves = builder.equalFlyleaves;
 		foldingGuides = builder.foldingGuides;
 		bleedEnabled = builder.bleedEnabled;
 		bleed = builder.bleed;
@@ -119,6 +121,10 @@ public final class ImpositionSettings {
 		return invertedBack;
 	}
 
+	public boolean isEqualFlyleaves() {
+		return equalFlyleaves;
+	}
+
 	public boolean isFoldingGuides() {
 		return foldingGuides;
 	}
@@ -165,6 +171,7 @@ public final class ImpositionSettings {
 		private double marginBottom;
 		private double marginLeft;
 		private boolean invertedBack;
+		private boolean equalFlyleaves = true;
 		private boolean foldingGuides;
 		private boolean bleedEnabled;
 		private double bleed = 8.504;
@@ -204,6 +211,11 @@ public final class ImpositionSettings {
 
 		public Builder invertedBack(boolean inverted) {
 			invertedBack = inverted;
+			return this;
+		}
+
+		public Builder equalFlyleaves(boolean enabled) {
+			equalFlyleaves = enabled;
 			return this;
 		}
 
