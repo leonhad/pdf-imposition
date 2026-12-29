@@ -524,6 +524,98 @@ public class PdfImposerTest {
 		}
 	}
 
+	@Test
+	public void twoUpCreepPushesLeftAndRightPagesApart() throws Exception {
+		assertCreepOffsets(2, 4, 0, new double[][] {{-30, 30}}, new double[][] {{0, 0}});
+		assertCreepOffsets(2, 4, 2, new double[][] {{-20, 20}}, new double[][] {{0, 0}});
+	}
+
+	@Test
+	public void fourUpCreepPushesLeftRightAndTopBottomPagesApart() throws Exception {
+		// Sheet 0: left column nest 0 (30 pt), right column nest 1 (20 pt, rotated 180°).
+		assertCreepOffsets(4, 4, 0,
+				new double[][] {{-30, 20}, {-30, 20}},
+				new double[][] {{-30, -20}, {30, 20}});
+		// Sheet 1: left column nest 2 (10 pt), right column nest 3 (0 pt, innermost).
+		assertCreepOffsets(4, 4, 2,
+				new double[][] {{-10, 0}, {-10, 0}},
+				new double[][] {{-10, 0}, {10, 0}});
+	}
+
+	@Test
+	public void eightUpCreepPushesEachColumnPairApartOnBothRows() throws Exception {
+		// Top row nests [2,2,3,3] (rotated 180°), bottom row nests [1,1,0,0].
+		assertCreepOffsets(8, 4, 0,
+				new double[][] {{-10, 10, 0, 0}, {-20, 20, -30, 30}},
+				new double[][] {{0, 0, 0, 0}, {0, 0, 0, 0}});
+	}
+
+	@Test
+	public void creepStaysOutwardWhenBackSideIsInverted() throws Exception {
+		assertCreepOffsets(2, 4, 1, new double[][] {{-30, 30}}, new double[][] {{0, 0}}, true);
+	}
+
+	private void assertCreepOffsets(int pagesPerSheet, int folioSections, int outputPageIndex,
+			double[][] expectedDx, double[][] expectedDy) throws Exception {
+		assertCreepOffsets(pagesPerSheet, folioSections, outputPageIndex, expectedDx, expectedDy, false);
+	}
+
+	private void assertCreepOffsets(int pagesPerSheet, int folioSections, int outputPageIndex,
+			double[][] expectedDx, double[][] expectedDy, boolean invertedBack) throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				addCenteredMarkerPage(sourceDocument);
+			}
+			ImpositionSettings.Builder base = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(pagesPerSheet)
+					.folioSections(folioSections)
+					.invertedBack(invertedBack);
+			BufferedImage plain;
+			BufferedImage withCreep;
+			try (PDDocument plainDocument = PdfImposer.createImposedDocument(sourceDocument, base.build());
+					PDDocument creepDocument = PdfImposer.createImposedDocument(sourceDocument,
+							base.creepCompensation(true, 10).build())) {
+				plain = new PDFRenderer(plainDocument).renderImage(outputPageIndex);
+				withCreep = new PDFRenderer(creepDocument).renderImage(outputPageIndex);
+			}
+			int rows = expectedDy.length;
+			int columns = expectedDx[0].length;
+			for (int row = 0; row < rows; row++) {
+				for (int column = 0; column < columns; column++) {
+					double[] before = redMarkerCenter(plain, column, row, columns, rows);
+					double[] after = redMarkerCenter(withCreep, column, row, columns, rows);
+					assertEquals("creep dx at column " + column + ", row " + row,
+							expectedDx[row][column], after[0] - before[0], 1.0);
+					assertEquals("creep dy at column " + column + ", row " + row,
+							expectedDy[row][column], after[1] - before[1], 1.0);
+				}
+			}
+		}
+	}
+
+	private double[] redMarkerCenter(BufferedImage image, int column, int row, int columns, int rows) {
+		int cellX = column * image.getWidth() / columns;
+		int cellY = row * image.getHeight() / rows;
+		int cellWidth = (column + 1) * image.getWidth() / columns - cellX;
+		int cellHeight = (row + 1) * image.getHeight() / rows - cellY;
+		double sumX = 0;
+		double sumY = 0;
+		int count = 0;
+		for (int y = cellY; y < cellY + cellHeight; y++) {
+			for (int x = cellX; x < cellX + cellWidth; x++) {
+				Color color = new Color(image.getRGB(x, y));
+				if (color.getRed() > 200 && color.getGreen() < 50 && color.getBlue() < 50) {
+					sumX += x + 0.5;
+					sumY += y + 0.5;
+					count++;
+				}
+			}
+		}
+		assertTrue("Expected a red marker in column " + column + ", row " + row, count > 0);
+		return new double[] {sumX / count, sumY / count};
+	}
+
 	private void addColorPage(PDDocument document, Color color, boolean rotated) throws IOException {
 		PDPage page = new PDPage(PDRectangle.LETTER);
 		if (rotated) {
@@ -533,6 +625,17 @@ public class PdfImposerTest {
 		try (PDPageContentStream contentStream = new PDPageContentStream(document, page)) {
 			contentStream.setNonStrokingColor(color);
 			contentStream.addRect(0, 0, page.getMediaBox().getWidth(), page.getMediaBox().getHeight());
+			contentStream.fill();
+		}
+	}
+
+	private void addCenteredMarkerPage(PDDocument document) throws IOException {
+		PDPage page = new PDPage(PDRectangle.LETTER);
+		document.addPage(page);
+		try (PDPageContentStream contentStream = new PDPageContentStream(document, page)) {
+			contentStream.setNonStrokingColor(Color.RED);
+			// Inset from the page edges so creep shifts never push the marker outside the cell clip.
+			contentStream.addRect(250, 450, 60, 60);
 			contentStream.fill();
 		}
 	}

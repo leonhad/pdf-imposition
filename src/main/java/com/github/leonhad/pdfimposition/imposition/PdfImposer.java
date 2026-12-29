@@ -102,22 +102,23 @@ public final class PdfImposer {
 						int row = slot / grid[0];
 						int sourceSide;
 						int sourcePageIndex;
+						int nestLevel;
 						boolean rotate180 = false;
 
 						if (pagesPerSide == 8) {
-							// 8-up: fixed booklet layout (4x2). Top row is rotated 180?.
+							// 8-up: fixed booklet layout (4x2). Top row is rotated 180°.
 							// Front: [5,12,9,8, 4,13,16,1]  Back: [6,11,10,7, 3,14,15,2] (1-based, 16-page folio)
 							int[] nestBySlot = {2, 2, 3, 3, 1, 1, 0, 0};
 							// kind: 0=low1,1=low2,2=high1,3=high2
 							int[] kindFront = {0, 3, 2, 1, 1, 2, 3, 0};
 							int[] kindBack  = {1, 2, 3, 0, 0, 3, 2, 1};
-							int nestLevel = sheetInFolio * 4 + nestBySlot[slot];
+							nestLevel = sheetInFolio * 4 + nestBySlot[slot];
 							if (nestLevel >= sectionsPerFolio) {
 								continue;
 							}
 							int kind = side == 0 ? kindFront[slot] : kindBack[slot];
 							sourcePageIndex = ImpositionLayout.getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, 0, kind);
-							rotate180 = row == 0; // top row rotated 180?
+							rotate180 = row == 0; // top row rotated 180°
 						} else {
 							int sectionOnSheet = ImpositionLayout.getSectionIndex(pagesPerSide, grid[0], grid[1], slot);
 							int slotInSection = ImpositionLayout.getSectionSlot(pagesPerSide, grid[0], grid[1], slot);
@@ -127,7 +128,7 @@ public final class PdfImposer {
 							}
 							// Nest the whole folio as one saddle-stitch signature across sheets/sections,
 							// matching 2-up booklet ordering (sectionsPerFolio controls folio size).
-							int nestLevel = sectionInFolio;
+							nestLevel = sectionInFolio;
 							boolean rightColumn = pagesPerSide == 4 && column == grid[0] - 1;
 							sourceSide = rightColumn ? (1 - side) : side;
 							sourcePageIndex = ImpositionLayout.getSectionPageIndex(folioStart, pagesPerFolio,
@@ -158,13 +159,32 @@ public final class PdfImposer {
 								- (rotatePage ? 0 : pageForm.bounds.getMinX() * scale);
 						double y = cellY + bleed + (trimHeight - pageHeight * scale) / 2
 								- (rotatePage ? 0 : pageForm.bounds.getMinY() * scale);
-						if (settings.isCreepCompensation()) {
-							double creep = settings.getCreepPerSheet() * sheetInFolio;
-							x += column < grid[0] / 2.0 ? -creep : creep;
-						}
 						// Inverted back = 180° rotation of every back-side page; combine with
 						// layout-driven 180° rotations as an additional (XOR) half-turn.
 						boolean invert = rotate180 ^ (side == 1 && settings.isInvertedBack());
+						if (settings.isCreepCompensation()) {
+							// Outermost nested section (nestLevel 0) pushes out by creepPerSheet for
+							// every inner layer, so successive nest levels differ by one sheet thickness.
+							double creep = settings.getCreepPerSheet() * (sectionsPerFolio - 1 - nestLevel);
+							double dx = 0;
+							double dy = 0;
+							if (pagesPerSide == 2) {
+								// Between left and right pages.
+								dx = column < grid[0] / 2.0 ? -creep : creep;
+							} else if (pagesPerSide == 4) {
+								// Between left and right pages, and between top and bottom pages.
+								dx = column < grid[0] / 2.0 ? -creep : creep;
+								dy = row < grid[1] / 2.0 ? creep : -creep;
+							} else {
+								// Between column pairs (0,1) and (2,3), for both top and bottom rows.
+								dx = column % 2 == 0 ? -creep : creep;
+							}
+							// A 180° cell rotation is applied after the translation around the cell
+							// centre, so negate the offsets to keep creep outward on the rendered sheet.
+							int direction = invert ? -1 : 1;
+							x += direction * dx;
+							y += direction * dy;
+						}
 						drawImposedPage(contentStream, pageForm, cellX, cellY, cellWidth, cellHeight,
 								x, y, scale, invert, rotatePage);
 					}
