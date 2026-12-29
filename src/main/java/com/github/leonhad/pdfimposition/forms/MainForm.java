@@ -9,7 +9,9 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.GridLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
 import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Rectangle;
@@ -467,6 +469,7 @@ public class MainForm extends JFrame {
 	private void addPagesPerSheetOption(ButtonGroup group, JRadioButton button, int pageCount) {
 		group.add(button);
 		JPanel option = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+		option.setAlignmentX(Component.LEFT_ALIGNMENT);
 		option.add(button);
 		option.add(new FoldingOrderDiagram(pageCount));
 		pagesPerSheet.add(option);
@@ -522,14 +525,30 @@ public class MainForm extends JFrame {
 	}
 
 	private JPanel createOptionGroup(String title) {
-		JPanel panel = new JPanel(new GridLayout(0, 2, 6, 4));
+		JPanel panel = new JPanel(new GridBagLayout());
 		panel.setBorder(BorderFactory.createTitledBorder(title));
 		return panel;
 	}
 
 	private void addOptionRow(JPanel panel, String label, JComponent component) {
-		panel.add(new JLabel(label));
-		panel.add(component);
+		int row = panel.getComponentCount() / 2;
+		GridBagConstraints labelConstraints = new GridBagConstraints();
+		labelConstraints.gridx = 0;
+		labelConstraints.gridy = row;
+		labelConstraints.anchor = GridBagConstraints.WEST;
+		labelConstraints.insets = new Insets(2, 0, 2, 8);
+		panel.add(new JLabel(label), labelConstraints);
+
+		GridBagConstraints componentConstraints = new GridBagConstraints();
+		componentConstraints.gridx = 1;
+		componentConstraints.gridy = row;
+		componentConstraints.anchor = GridBagConstraints.WEST;
+		// Absorb leftover horizontal space in the control column so labels and controls
+		// stay left-aligned at their preferred sizes instead of being pushed to the centre.
+		componentConstraints.weightx = 1.0;
+		componentConstraints.insets = new Insets(2, 0, 2, 0);
+		component.setAlignmentX(Component.LEFT_ALIGNMENT);
+		panel.add(component, componentConstraints);
 	}
 
 	private void updateCustomPaperControls() {
