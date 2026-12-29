@@ -555,6 +555,84 @@ public class PdfImposerTest {
 		assertCreepOffsets(2, 4, 1, new double[][] {{-30, 30}}, new double[][] {{0, 0}}, true);
 	}
 
+	@Test
+	public void bleedDoesNotApplyToTwoUpCreepCorners() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				addFullBleedPage(sourceDocument);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(4)
+					.bleed(true, 10)
+					.creepCompensation(true, 10)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				BufferedImage front = new PDFRenderer(imposedDocument).renderImage(0);
+				// Bleed still fills outer edges and the top/bottom edges (no vertical creep).
+				assertColorEquals(front, 2, 300, Color.RED);
+				assertColorEquals(front, 789, 300, Color.RED);
+				assertColorEquals(front, 200, 56, Color.RED);
+				assertColorEquals(front, 200, 556, Color.RED);
+				assertColorEquals(front, 350, 300, Color.RED);
+				assertColorEquals(front, 440, 300, Color.RED);
+				// Bleed is suppressed on the fold-facing edges vacated by creep.
+				assertColorEquals(front, 360, 300, Color.WHITE);
+				assertColorEquals(front, 430, 300, Color.WHITE);
+			}
+		}
+	}
+
+	@Test
+	public void bleedDoesNotApplyToFourUpCreepCorners() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 16; page++) {
+				addFullBleedPage(sourceDocument);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(4)
+					.folioSections(4)
+					.bleed(true, 10)
+					.creepCompensation(true, 10)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				BufferedImage front = new PDFRenderer(imposedDocument).renderImage(0);
+				// Top-left cell (outermost nest): creep pushes left and up, so bottom-right corner has no bleed.
+				assertColorEquals(front, 2, 600, Color.RED);
+				assertColorEquals(front, 350, 400, Color.RED);
+				assertColorEquals(front, 200, 350, Color.RED);
+				assertColorEquals(front, 360, 400, Color.WHITE);
+				assertColorEquals(front, 200, 330, Color.WHITE);
+				assertColorEquals(front, 370, 330, Color.WHITE);
+			}
+		}
+	}
+
+	@Test
+	public void bleedStillCoversAllEdgesWithoutCreep() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 4; page++) {
+				addFullBleedPage(sourceDocument);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(2)
+					.folioSections(1)
+					.bleed(true, 10)
+					.build();
+
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				BufferedImage front = new PDFRenderer(imposedDocument).renderImage(0);
+				assertColorEquals(front, 392, 300, Color.RED);
+				assertColorEquals(front, 400, 300, Color.RED);
+			}
+		}
+	}
+
 	private void assertCreepOffsets(int pagesPerSheet, int folioSections, int outputPageIndex,
 			double[][] expectedDx, double[][] expectedDy) throws Exception {
 		assertCreepOffsets(pagesPerSheet, folioSections, outputPageIndex, expectedDx, expectedDy, false);
@@ -625,6 +703,17 @@ public class PdfImposerTest {
 		try (PDPageContentStream contentStream = new PDPageContentStream(document, page)) {
 			contentStream.setNonStrokingColor(color);
 			contentStream.addRect(0, 0, page.getMediaBox().getWidth(), page.getMediaBox().getHeight());
+			contentStream.fill();
+		}
+	}
+
+	private void addFullBleedPage(PDDocument document) throws IOException {
+		PDPage page = new PDPage(PDRectangle.LETTER);
+		document.addPage(page);
+		try (PDPageContentStream contentStream = new PDPageContentStream(document, page)) {
+			contentStream.setNonStrokingColor(Color.RED);
+			// Extend artwork beyond the page box so bleed expansion reveals it.
+			contentStream.addRect(-100, -100, 812, 992);
 			contentStream.fill();
 		}
 	}

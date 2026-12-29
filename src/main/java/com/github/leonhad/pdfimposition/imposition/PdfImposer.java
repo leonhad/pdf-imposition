@@ -162,30 +162,54 @@ public final class PdfImposer {
 						// Inverted back = 180° rotation of every back-side page; combine with
 						// layout-driven 180° rotations as an additional (XOR) half-turn.
 						boolean invert = rotate180 ^ (side == 1 && settings.isInvertedBack());
+						double creepDx = 0;
+						double creepDy = 0;
 						if (settings.isCreepCompensation()) {
 							// Outermost nested section (nestLevel 0) pushes out by creepPerSheet for
 							// every inner layer, so successive nest levels differ by one sheet thickness.
 							double creep = settings.getCreepPerSheet() * (sectionsPerFolio - 1 - nestLevel);
-							double dx = 0;
-							double dy = 0;
 							if (pagesPerSide == 2) {
 								// Between left and right pages.
-								dx = column < grid[0] / 2.0 ? -creep : creep;
+								creepDx = column < grid[0] / 2.0 ? -creep : creep;
 							} else if (pagesPerSide == 4) {
 								// Between left and right pages, and between top and bottom pages.
-								dx = column < grid[0] / 2.0 ? -creep : creep;
-								dy = row < grid[1] / 2.0 ? creep : -creep;
+								creepDx = column < grid[0] / 2.0 ? -creep : creep;
+								creepDy = row < grid[1] / 2.0 ? creep : -creep;
 							} else {
 								// Between column pairs (0,1) and (2,3), for both top and bottom rows.
-								dx = column % 2 == 0 ? -creep : creep;
+								creepDx = column % 2 == 0 ? -creep : creep;
 							}
 							// A 180° cell rotation is applied after the translation around the cell
 							// centre, so negate the offsets to keep creep outward on the rendered sheet.
 							int direction = invert ? -1 : 1;
-							x += direction * dx;
-							y += direction * dy;
+							x += direction * creepDx;
+							y += direction * creepDy;
 						}
-						drawImposedPage(contentStream, pageForm, cellX, cellY, cellWidth, cellHeight,
+						Rectangle2D.Double clip = new Rectangle2D.Double(cellX, cellY, cellWidth, cellHeight);
+						if (bleed > 0 && (creepDx != 0 || creepDy != 0)) {
+							// Do not extend bleed into the fold-facing edges/corners vacated by creep.
+							double trimLeft = cellX + bleed + (trimWidth - pageWidth * scale) / 2 + creepDx;
+							double trimBottom = cellY + bleed + (trimHeight - pageHeight * scale) / 2 + creepDy;
+							double trimRight = trimLeft + pageWidth * scale;
+							double trimTop = trimBottom + pageHeight * scale;
+							double cellRight = cellX + cellWidth;
+							double cellTop = cellY + cellHeight;
+							if (creepDx < 0) {
+								clip.width = Math.max(0, Math.min(cellRight, trimRight) - cellX);
+							} else if (creepDx > 0) {
+								double left = Math.max(cellX, trimLeft);
+								clip.width = Math.max(0, cellRight - left);
+								clip.x = left;
+							}
+							if (creepDy > 0) {
+								double bottom = Math.max(cellY, trimBottom);
+								clip.height = Math.max(0, cellTop - bottom);
+								clip.y = bottom;
+							} else if (creepDy < 0) {
+								clip.height = Math.max(0, Math.min(cellTop, trimTop) - cellY);
+							}
+						}
+						drawImposedPage(contentStream, pageForm, clip, cellX, cellY, cellWidth, cellHeight,
 								x, y, scale, invert, rotatePage);
 					}
 					if (settings.isFoldingGuides()) {
@@ -257,7 +281,7 @@ public final class PdfImposer {
 	}
 
 	private static void drawImposedPage(PDPageContentStream contentStream, PageForm pageForm,
-			double cellX, double cellY, double cellWidth, double cellHeight,
+			Rectangle2D.Double clip, double cellX, double cellY, double cellWidth, double cellHeight,
 			double x, double y, double scale, boolean inverted, boolean rotatePage) throws IOException {
 		AffineTransform transform = new AffineTransform();
 		transform.translate(x, y);
@@ -276,7 +300,7 @@ public final class PdfImposer {
 		}
 
 		contentStream.saveGraphicsState();
-		contentStream.addRect((float) cellX, (float) cellY, (float) cellWidth, (float) cellHeight);
+		contentStream.addRect((float) clip.x, (float) clip.y, (float) clip.width, (float) clip.height);
 		contentStream.clip();
 		contentStream.transform(new Matrix(transform));
 		contentStream.drawForm(pageForm.form);
