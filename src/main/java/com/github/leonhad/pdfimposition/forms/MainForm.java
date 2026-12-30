@@ -130,6 +130,7 @@ public class MainForm extends JFrame {
 
 	private int currentPage;
 	private double zoomFactor = 1.0;
+	private boolean fitToPagePending;
 	private volatile int renderVersion;
 	private volatile boolean disposed;
 	private boolean savingImposed;
@@ -253,6 +254,7 @@ public class MainForm extends JFrame {
 		sourcePath = openedPath;
 		currentPage = 0;
 		zoomFactor = 1.0;
+		fitToPagePending = true;
 		pagesView.removeAll();
 		pageViews.clear();
 		pageScrollPane.getViewport().setViewPosition(new Point(0, 0));
@@ -697,6 +699,7 @@ public class MainForm extends JFrame {
 				pagesView.revalidate();
 				pagesView.repaint();
 				updatePageControls();
+				fitPageToViewportWhenReady();
 			});
 		});
 	}
@@ -828,6 +831,17 @@ public class MainForm extends JFrame {
 		double widthScale = (double) availableWidth / pageView.getIcon().getIconWidth();
 		double heightScale = (double) availableHeight / pageView.getIcon().getIconHeight();
 		setZoomFactor(zoomFactor * Math.min(widthScale, heightScale));
+	}
+
+	private void fitPageToViewportWhenReady() {
+		if (!fitToPagePending) {
+			return;
+		}
+		if (currentPage >= pageViews.size() || pageViews.get(currentPage).getIcon() == null) {
+			return;
+		}
+		fitToPagePending = false;
+		SwingUtilities.invokeLater(this::fitPageToViewport);
 	}
 
 	private void chooseImposedOutput() {
