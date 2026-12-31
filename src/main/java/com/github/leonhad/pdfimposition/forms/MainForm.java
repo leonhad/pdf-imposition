@@ -36,7 +36,6 @@ import java.util.concurrent.Executors;
 import java.util.logging.Level;
 
 import javax.swing.AbstractButton;
-import javax.swing.Action;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.BoxLayout;
@@ -58,7 +57,7 @@ import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
-import javax.swing.JTabbedPane;
+import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JToolBar;
 import javax.swing.KeyStroke;
@@ -83,12 +82,12 @@ import com.github.leonhad.pdfimposition.imposition.PdfImposer;
 @Log
 public class MainForm extends JFrame {
 
+	private static final String BASE_TITLE = "PDF Imposition";
 	private static final double MIN_ZOOM = 0.25;
 	private static final double MAX_ZOOM = 4.0;
 
 	private final JPanel pagesView = new JPanel();
 	private final JScrollPane pageScrollPane = new JScrollPane(pagesView);
-	private final JTabbedPane contentTabs = new JTabbedPane();
 	private final List<JLabel> pageViews = new ArrayList<>();
 	private final Map<Integer, Integer> renderingPages = new HashMap<>();
 
@@ -99,6 +98,7 @@ public class MainForm extends JFrame {
 	});
 
 	private final JLabel pageNumber = new JLabel("No PDF loaded");
+	private final JTextField pageNumberField = new JTextField(4);
 	private final JLabel zoomPercentage = new JLabel("100%");
 	private final JButton previousButton = new JButton("Previous");
 	private final JButton nextButton = new JButton("Next");
@@ -148,6 +148,7 @@ public class MainForm extends JFrame {
 	private boolean savingImposed;
 	private boolean printingImposed;
 	private boolean generatingPreview;
+	private volatile int previewRequestVersion;
 
 	private PaperSizeChoice previousPaperSize;
 	private Path sourcePath;
@@ -161,7 +162,7 @@ public class MainForm extends JFrame {
 	public MainForm(String[] args) {
 		setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
-		setTitle("PDF Imposition");
+		setTitle(BASE_TITLE);
 		setLayout(new BorderLayout());
 		setJMenuBar(createMenuBar());
 		add(createToolBar(), BorderLayout.NORTH);
@@ -173,25 +174,24 @@ public class MainForm extends JFrame {
 		});
 
 		pagesView.setLayout(new BoxLayout(pagesView, BoxLayout.Y_AXIS));
-		pageScrollPane.setPreferredSize(new Dimension(800, 700));
+		pageScrollPane.setPreferredSize(new Dimension(850, 460));
+		pageScrollPane.setMinimumSize(new Dimension(200, 120));
 		pageScrollPane.getVerticalScrollBar().setUnitIncrement(16);
 		pageScrollPane.getViewport().addMouseWheelListener(this::handleZoomWheel);
 		pageScrollPane.getViewport().addChangeListener(event -> updateCurrentPageFromViewport());
-		contentTabs.addTab("PDF file name", pageScrollPane);
-		bindPageNavigation(contentTabs, KeyEvent.VK_LEFT, -1);
-		bindPageNavigation(contentTabs, KeyEvent.VK_UP, -1);
-		bindPageNavigation(contentTabs, KeyEvent.VK_PAGE_UP, -1);
-		bindPageNavigation(contentTabs, KeyEvent.VK_RIGHT, 1);
-		bindPageNavigation(contentTabs, KeyEvent.VK_DOWN, 1);
-		bindPageNavigation(contentTabs, KeyEvent.VK_PAGE_DOWN, 1);
-		JScrollPane optionsScrollPane = new JScrollPane(createOptionsPanel());
-		optionsScrollPane.setPreferredSize(new Dimension(450, 700));
-		contentTabs.addTab("Options", optionsScrollPane);
-		add(contentTabs, BorderLayout.CENTER);
+		bindPageNavigation(KeyEvent.VK_LEFT, -1);
+		bindPageNavigation(KeyEvent.VK_UP, -1);
+		bindPageNavigation(KeyEvent.VK_PAGE_UP, -1);
+		bindPageNavigation(KeyEvent.VK_RIGHT, 1);
+		bindPageNavigation(KeyEvent.VK_DOWN, 1);
+		bindPageNavigation(KeyEvent.VK_PAGE_DOWN, 1);
 
 		JPanel navigation = new JPanel(new FlowLayout());
 		previousButton.addActionListener(event -> showPage(currentPage - 1));
 		nextButton.addActionListener(event -> showPage(currentPage + 1));
+		pageNumberField.setHorizontalAlignment(JTextField.CENTER);
+		pageNumberField.setEnabled(false);
+		pageNumberField.addActionListener(event -> showPageFromField());
 		previousButton.setEnabled(false);
 		nextButton.setEnabled(false);
 		zoomOutButton.setEnabled(false);
@@ -223,15 +223,44 @@ public class MainForm extends JFrame {
 		printImposedButton.addActionListener(event -> printImposedPdf());
 		previewImposedButton.addActionListener(event -> toggleImposedPreview());
 		navigation.add(previousButton);
+		navigation.add(new JLabel("Page"));
+		navigation.add(pageNumberField);
 		navigation.add(pageNumber);
 		navigation.add(nextButton);
-		add(navigation, BorderLayout.SOUTH);
+
+		JPanel viewerPanel = new JPanel(new BorderLayout());
+		viewerPanel.add(pageScrollPane, BorderLayout.CENTER);
+		viewerPanel.add(navigation, BorderLayout.SOUTH);
+
+		JPanel optionsPanel = createOptionsPanel();
+		// Keep the options at their natural packed size instead of stretching to fill
+		// the window; only the PDF viewer should grow.
+		JPanel optionsWrapper = new JPanel(new BorderLayout());
+		optionsWrapper.add(optionsPanel, BorderLayout.NORTH);
+		JScrollPane optionsScrollPane = new JScrollPane(optionsWrapper);
+		optionsScrollPane.setBorder(BorderFactory.createEmptyBorder());
+		optionsScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		optionsScrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_NEVER);
+		Dimension optionsPreferred = optionsPanel.getPreferredSize();
+		Insets insets = optionsScrollPane.getInsets();
+		Dimension optionsSize = new Dimension(optionsPreferred.width + insets.left + insets.right,
+				optionsPreferred.height + insets.top + insets.bottom);
+		optionsScrollPane.setPreferredSize(optionsSize);
+		optionsScrollPane.setMinimumSize(optionsSize);
+		optionsScrollPane.setMaximumSize(new Dimension(Integer.MAX_VALUE, optionsSize.height));
+
+		JPanel content = new JPanel();
+		content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+		viewerPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+		optionsScrollPane.setAlignmentX(Component.LEFT_ALIGNMENT);
+		content.add(viewerPanel);
+		content.add(optionsScrollPane);
+		add(content, BorderLayout.CENTER);
 
 		if (args != null && args.length > 0 && !args[0].isBlank()) {
 			loadPdf(args[0]);
 		}
 
-		setMinimumSize(new Dimension(700, 400));
 		pack();
 		setLocationRelativeTo(null);
 	}
@@ -326,22 +355,34 @@ public class MainForm extends JFrame {
 	}
 
 	private void displayViewedDocument(String tabTitle) {
+		displayViewedDocument(tabTitle, false, 0, 1.0);
+	}
+
+	private void displayViewedDocument(String tabTitle, boolean preserveView, int pageToKeep, double zoomToKeep) {
 		renderVersion++;
 		renderingPages.clear();
-		currentPage = 0;
-		zoomFactor = 1.0;
-		fitToPagePending = true;
+		int targetPage = 0;
+		double targetZoom = 1.0;
+		boolean fitToPage = true;
+		if (preserveView && viewedDocument != null && viewedDocument.getNumberOfPages() > 0) {
+			targetPage = Math.max(0, Math.min(pageToKeep, viewedDocument.getNumberOfPages() - 1));
+			targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoomToKeep));
+			fitToPage = false;
+		}
+		currentPage = targetPage;
+		zoomFactor = targetZoom;
+		fitToPagePending = fitToPage;
 		pagesView.removeAll();
 		pageViews.clear();
 		pageScrollPane.getViewport().setViewPosition(new Point(0, 0));
-		contentTabs.setTitleAt(0, tabTitle);
+		setTitle(BASE_TITLE + " - " + tabTitle);
 		if (viewedDocument.getNumberOfPages() == 0) {
 			pagesView.add(new JLabel("The PDF has no pages", SwingConstants.CENTER));
 			pageNumber.setText("No pages");
 		} else {
 			createPageViews();
-			showPage(0);
-			requestPageRender(0);
+			showPage(targetPage);
+			requestPageRender(targetPage);
 		}
 		pagesView.revalidate();
 		pagesView.repaint();
@@ -349,20 +390,26 @@ public class MainForm extends JFrame {
 	}
 
 	private void toggleImposedPreview() {
-		if (generatingPreview) {
+		if (document == null || document.getNumberOfPages() == 0) {
 			updatePageControls();
 			return;
 		}
-		if (document == null || document.getNumberOfPages() == 0) {
-			return;
-		}
-		if (previewDocument != null) {
+		if (previewDocument != null || generatingPreview) {
 			closeImposedPreview();
 			return;
 		}
+		generateImposedPreview(false);
+	}
 
+	private void generateImposedPreview(boolean preserveView) {
+		if (document == null || document.getNumberOfPages() == 0) {
+			return;
+		}
 		ImpositionSettings settings = createImpositionSettings();
 		PDDocument sourceDocument = document;
+		final int requestVersion = ++previewRequestVersion;
+		final int pageToKeep = currentPage;
+		final double zoomToKeep = zoomFactor;
 		generatingPreview = true;
 		updatePageControls();
 		renderExecutor.execute(() -> {
@@ -376,11 +423,17 @@ public class MainForm extends JFrame {
 
 			PDDocument preview = imposedDocument;
 			Exception imposeFailure = failure;
-			SwingUtilities.invokeLater(() -> showImposedPreview(preview, imposeFailure));
+			SwingUtilities.invokeLater(() -> showImposedPreview(preview, imposeFailure, requestVersion,
+					preserveView, pageToKeep, zoomToKeep));
 		});
 	}
 
-	private void showImposedPreview(PDDocument imposedDocument, Exception imposeFailure) {
+	private void showImposedPreview(PDDocument imposedDocument, Exception imposeFailure, int requestVersion,
+			boolean preserveView, int pageToKeep, double zoomToKeep) {
+		if (requestVersion != previewRequestVersion) {
+			closeImposedDocument(imposedDocument);
+			return;
+		}
 		generatingPreview = false;
 		if (imposeFailure != null) {
 			closeImposedDocument(imposedDocument);
@@ -391,30 +444,43 @@ public class MainForm extends JFrame {
 			}
 			return;
 		}
-		if (disposed) {
+		if (disposed || !previewImposedButton.isSelected()) {
 			closeImposedDocument(imposedDocument);
 			updatePageControls();
 			return;
 		}
 
+		PDDocument oldPreview = previewDocument;
 		previewDocument = imposedDocument;
 		previewRenderer = new PDFRenderer(previewDocument);
 		viewedDocument = previewDocument;
 		viewedRenderer = previewRenderer;
 		Path fileName = sourcePath == null ? null : sourcePath.getFileName();
 		String baseName = fileName == null ? (sourcePath == null ? "PDF" : sourcePath.toString()) : fileName.toString();
-		displayViewedDocument("Imposed preview - " + baseName);
+		displayViewedDocument("Imposed preview - " + baseName, preserveView, pageToKeep, zoomToKeep);
+		if (oldPreview != null) {
+			closeImposedDocument(oldPreview);
+		}
 	}
 
 	private void closeImposedPreview() {
+		previewRequestVersion++;
+		generatingPreview = false;
 		PDDocument oldPreview = previewDocument;
 		previewDocument = null;
 		previewRenderer = null;
 		viewedDocument = document;
 		viewedRenderer = renderer;
 		Path fileName = sourcePath == null ? null : sourcePath.getFileName();
-		displayViewedDocument(fileName == null ? sourcePath.toString() : fileName.toString());
+		displayViewedDocument(fileName == null ? sourcePath.toString() : fileName.toString(), false, 0, 1.0);
 		closeImposedDocument(oldPreview);
+	}
+
+	private void refreshImposedPreviewIfActive() {
+		if (disposed || document == null || !previewImposedButton.isSelected()) {
+			return;
+		}
+		generateImposedPreview(previewDocument != null);
 	}
 
 	private void printPdf() {
@@ -552,28 +618,12 @@ public class MainForm extends JFrame {
 		});
 	}
 
-	private void bindPageNavigation(JTabbedPane contentTabs, int keyCode, int pageDelta) {
+	private void bindPageNavigation(int keyCode, int pageDelta) {
 		KeyStroke keyStroke = KeyStroke.getKeyStroke(keyCode, 0);
-		bindPageNavigation(contentTabs, keyStroke, pageDelta, JComponent.WHEN_FOCUSED);
-		bindPageNavigation(contentTabs, keyStroke, pageDelta,
-				JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
-		getRootPane().registerKeyboardAction(event -> {
-			if (contentTabs.getSelectedComponent() == pageScrollPane) {
-				showPage(currentPage + pageDelta);
-			}
-		}, keyStroke, JComponent.WHEN_IN_FOCUSED_WINDOW);
-	}
-
-	private void bindPageNavigation(JTabbedPane contentTabs, KeyStroke keyStroke, int pageDelta, int condition) {
-		Object previousActionKey = contentTabs.getInputMap(condition).get(keyStroke);
-		Action previousAction = previousActionKey == null ? null : contentTabs.getActionMap().get(previousActionKey);
-		contentTabs.registerKeyboardAction(event -> {
-			if (contentTabs.getSelectedComponent() == pageScrollPane) {
-				showPage(currentPage + pageDelta);
-			} else if (previousAction != null) {
-				previousAction.actionPerformed(event);
-			}
-		}, keyStroke, condition);
+		pageScrollPane.registerKeyboardAction(event -> showPage(currentPage + pageDelta),
+				keyStroke, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+		getRootPane().registerKeyboardAction(event -> showPage(currentPage + pageDelta),
+				keyStroke, JComponent.WHEN_IN_FOCUSED_WINDOW);
 	}
 
 	private void initializePaperControls() {
@@ -596,13 +646,40 @@ public class MainForm extends JFrame {
 			}
 			previousPaperSize = selected;
 			updateCustomPaperControls();
+			refreshImposedPreviewIfActive();
 		});
-		bleedEnabled.addActionListener(event -> bleedMm.setEnabled(bleedEnabled.isSelected()));
+		customWidthMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		customHeightMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		marginTopMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		marginRightMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		marginBottomMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		marginLeftMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		folioSections.addChangeListener(event -> refreshImposedPreviewIfActive());
+		backOrientation.addActionListener(event -> refreshImposedPreviewIfActive());
+		equalFlyleaves.addActionListener(event -> refreshImposedPreviewIfActive());
+		foldingGuides.addActionListener(event -> refreshImposedPreviewIfActive());
+		bleedEnabled.addActionListener(event -> {
+			bleedMm.setEnabled(bleedEnabled.isSelected());
+			refreshImposedPreviewIfActive();
+		});
+		bleedMm.addChangeListener(event -> refreshImposedPreviewIfActive());
 		gripperEnabled.addActionListener(event -> {
 			gripperEdge.setEnabled(gripperEnabled.isSelected());
 			gripperWidthMm.setEnabled(gripperEnabled.isSelected());
+			refreshImposedPreviewIfActive();
 		});
-		creepEnabled.addActionListener(event -> creepPerSheetMm.setEnabled(creepEnabled.isSelected()));
+		gripperEdge.addActionListener(event -> refreshImposedPreviewIfActive());
+		gripperWidthMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		registrationMarks.addActionListener(event -> refreshImposedPreviewIfActive());
+		collationMarks.addActionListener(event -> refreshImposedPreviewIfActive());
+		creepEnabled.addActionListener(event -> {
+			creepPerSheetMm.setEnabled(creepEnabled.isSelected());
+			refreshImposedPreviewIfActive();
+		});
+		creepPerSheetMm.addChangeListener(event -> refreshImposedPreviewIfActive());
+		pagesPerSheet2.addActionListener(event -> refreshImposedPreviewIfActive());
+		pagesPerSheet4.addActionListener(event -> refreshImposedPreviewIfActive());
+		pagesPerSheet8.addActionListener(event -> refreshImposedPreviewIfActive());
 		bleedMm.setEnabled(false);
 		gripperEdge.setEnabled(false);
 		gripperWidthMm.setEnabled(false);
@@ -620,9 +697,8 @@ public class MainForm extends JFrame {
 	}
 
 	private JPanel createOptionsPanel() {
-		JPanel options = new JPanel();
+		JPanel options = new JPanel(new GridBagLayout());
 		options.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-		options.setLayout(new BoxLayout(options, BoxLayout.Y_AXIS));
 
 		JPanel paperPanel = createOptionGroup("Press sheet");
 		addOptionRow(paperPanel, "Size", paperSize);
@@ -632,21 +708,18 @@ public class MainForm extends JFrame {
 		customSize.add(new JLabel("H"));
 		customSize.add(customHeightMm);
 		addOptionRow(paperPanel, "Custom (mm)", customSize);
-		options.add(paperPanel);
 
 		JPanel marginsPanel = createOptionGroup("External margins (mm)");
-		addOptionRow(marginsPanel, "Top", marginTopMm);
-		addOptionRow(marginsPanel, "Right", marginRightMm);
-		addOptionRow(marginsPanel, "Bottom", marginBottomMm);
-		addOptionRow(marginsPanel, "Left", marginLeftMm);
-		options.add(marginsPanel);
+		addOptionRow(marginsPanel, 0, 0, "Top", marginTopMm);
+		addOptionRow(marginsPanel, 1, 0, "Right", marginRightMm);
+		addOptionRow(marginsPanel, 0, 1, "Bottom", marginBottomMm);
+		addOptionRow(marginsPanel, 1, 1, "Left", marginLeftMm);
 
 		JPanel layoutPanel = createOptionGroup("Layout");
 		addOptionRow(layoutPanel, "Pages per sheet", pagesPerSheet);
 		addOptionRow(layoutPanel, "Sections per folio", folioSections);
 		addOptionRow(layoutPanel, "Back side", backOrientation);
 		addOptionRow(layoutPanel, "", equalFlyleaves);
-		options.add(layoutPanel);
 
 		JPanel finishingPanel = createOptionGroup("Press and finishing");
 		addOptionRow(finishingPanel, "", foldingGuides);
@@ -659,7 +732,11 @@ public class MainForm extends JFrame {
 		addOptionRow(finishingPanel, "", collationMarks);
 		addOptionRow(finishingPanel, "", creepEnabled);
 		addOptionRow(finishingPanel, "Creep per sheet (mm)", creepPerSheetMm);
-		options.add(finishingPanel);
+
+		addOptionGroup(options, paperPanel, 0, 0);
+		addOptionGroup(options, marginsPanel, 1, 0);
+		addOptionGroup(options, layoutPanel, 0, 1);
+		addOptionGroup(options, finishingPanel, 1, 1);
 
 		equalFlyleaves.setToolTipText(
 				"Split the empty pages needed to complete the last folio equally between the start and the end of the book.");
@@ -674,6 +751,17 @@ public class MainForm extends JFrame {
 		return options;
 	}
 
+	private static void addOptionGroup(JPanel options, JPanel group, int column, int row) {
+		GridBagConstraints constraints = new GridBagConstraints();
+		constraints.gridx = column;
+		constraints.gridy = row;
+		constraints.weightx = 0.5;
+		constraints.anchor = GridBagConstraints.NORTHWEST;
+		constraints.fill = GridBagConstraints.BOTH;
+		constraints.insets = new Insets(0, column == 0 ? 0 : 8, 8, column == 0 ? 8 : 0);
+		options.add(group, constraints);
+	}
+
 	private JPanel createOptionGroup(String title) {
 		JPanel panel = new JPanel(new GridBagLayout());
 		panel.setBorder(BorderFactory.createTitledBorder(title));
@@ -681,22 +769,25 @@ public class MainForm extends JFrame {
 	}
 
 	private void addOptionRow(JPanel panel, String label, JComponent component) {
-		int row = panel.getComponentCount() / 2;
+		addOptionRow(panel, 0, panel.getComponentCount() / 2, label, component);
+	}
+
+	private void addOptionRow(JPanel panel, int column, int row, String label, JComponent component) {
 		GridBagConstraints labelConstraints = new GridBagConstraints();
-		labelConstraints.gridx = 0;
+		labelConstraints.gridx = column * 2;
 		labelConstraints.gridy = row;
 		labelConstraints.anchor = GridBagConstraints.WEST;
-		labelConstraints.insets = new Insets(2, 0, 2, 8);
+		labelConstraints.insets = new Insets(2, column == 0 ? 0 : 12, 2, 8);
 		panel.add(new JLabel(label), labelConstraints);
 
 		GridBagConstraints componentConstraints = new GridBagConstraints();
-		componentConstraints.gridx = 1;
+		componentConstraints.gridx = column * 2 + 1;
 		componentConstraints.gridy = row;
 		componentConstraints.anchor = GridBagConstraints.WEST;
-		// Absorb leftover horizontal space in the control column so labels and controls
+		// Absorb leftover horizontal space in the control columns so labels and controls
 		// stay left-aligned at their preferred sizes instead of being pushed to the centre.
 		componentConstraints.weightx = 1.0;
-		componentConstraints.insets = new Insets(2, 0, 2, 0);
+		componentConstraints.insets = new Insets(2, 0, 2, column == 0 ? 8 : 0);
 		component.setAlignmentX(Component.LEFT_ALIGNMENT);
 		panel.add(component, componentConstraints);
 	}
@@ -900,6 +991,23 @@ public class MainForm extends JFrame {
 		updatePageControls();
 	}
 
+	private void showPageFromField() {
+		if (viewedDocument == null || pageViews.isEmpty()) {
+			return;
+		}
+		String text = pageNumberField.getText() == null ? "" : pageNumberField.getText().trim();
+		try {
+			int page = Integer.parseInt(text);
+			if (page < 1 || page > viewedDocument.getNumberOfPages()) {
+				pageNumberField.setText(String.valueOf(currentPage + 1));
+				return;
+			}
+			showPage(page - 1);
+		} catch (NumberFormatException e) {
+			pageNumberField.setText(String.valueOf(currentPage + 1));
+		}
+	}
+
 	private void createPageViews() {
 		pagesView.removeAll();
 		pageViews.clear();
@@ -1026,6 +1134,8 @@ public class MainForm extends JFrame {
 		boolean hasView = viewedDocument != null && viewedDocument.getNumberOfPages() > 0;
 		if (!hasView) {
 			pageNumber.setText(viewedDocument == null ? "No PDF loaded" : "No pages");
+			pageNumberField.setText("");
+			pageNumberField.setEnabled(false);
 			previousButton.setEnabled(false);
 			nextButton.setEnabled(false);
 			zoomOutButton.setEnabled(false);
@@ -1045,7 +1155,11 @@ public class MainForm extends JFrame {
 			return;
 		}
 
-		pageNumber.setText("Page " + (currentPage + 1) + " of " + viewedDocument.getNumberOfPages());
+		pageNumberField.setEnabled(true);
+		if (!pageNumberField.hasFocus()) {
+			pageNumberField.setText(String.valueOf(currentPage + 1));
+		}
+		pageNumber.setText("of " + viewedDocument.getNumberOfPages());
 		previousButton.setEnabled(currentPage > 0);
 		nextButton.setEnabled(currentPage < viewedDocument.getNumberOfPages() - 1);
 		zoomPercentage.setText(Math.round(zoomFactor * 100) + "%");
@@ -1060,11 +1174,12 @@ public class MainForm extends JFrame {
 		printMenuItem.setEnabled(true);
 		printImposedButton.setEnabled(hasSource && !printingImposed);
 		printImposedMenuItem.setEnabled(hasSource && !printingImposed);
-		boolean canPreview = hasSource && !generatingPreview;
+		boolean canPreview = hasSource;
 		previewImposedButton.setEnabled(canPreview);
 		previewImposedMenuItem.setEnabled(canPreview);
-		previewImposedButton.setSelected(previewDocument != null);
-		previewImposedMenuItem.setSelected(previewDocument != null);
+		boolean previewActive = previewDocument != null || generatingPreview;
+		previewImposedButton.setSelected(previewActive);
+		previewImposedMenuItem.setSelected(previewActive);
 	}
 
 	private void handleZoomWheel(MouseWheelEvent event) {
