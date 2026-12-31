@@ -219,15 +219,13 @@ public final class PdfImposer {
 		// Inverted back = 180° rotation of every back-side page; combine with
 		// layout-driven 180° rotations as an additional (XOR) half-turn.
 		boolean invert = placement.rotate180() ^ (sheet.side() == 1 && plan.settings.isInvertedBack());
-		CreepOffset creep = computeCreepOffset(plan, cell, placement.nestLevel(), invert, x, y, scale,
-				pageWidth, pageHeight, trimWidth, trimHeight);
+		CreepOffset creep = computeCreepOffset(plan, cell, placement.nestLevel(), invert);
 		return new PagePlacement(x + creep.dx(), y + creep.dy(), scale, invert, rotatePage,
 				computeClip(plan, cell, trimWidth, trimHeight, pageWidth * scale, pageHeight * scale, creep));
 	}
 
 	private static CreepOffset computeCreepOffset(ImpositionPlan plan, Rectangle2D.Double cell,
-			int nestLevel, boolean invert, double x, double y, double scale,
-			double pageWidth, double pageHeight, double trimWidth, double trimHeight) {
+			int nestLevel, boolean invert) {
 		if (!plan.settings.isCreepCompensation()) {
 			return new CreepOffset(0, 0);
 		}
@@ -496,48 +494,9 @@ public final class PdfImposer {
 		return bars;
 	}
 
-	private static int getFolioSheetCount(int sourcePageCount, int folioStart, int sectionsPerSheet,
-			int sectionsPerFolio) {
-		int pagesInFolio = Math.clamp(sourcePageCount - folioStart, 0, PAGES_PER_SECTION * sectionsPerFolio);
-		int sectionsInFolio = (pagesInFolio + PAGES_PER_SECTION - 1) / PAGES_PER_SECTION;
-		return (sectionsInFolio + sectionsPerSheet - 1) / sectionsPerSheet;
-	}
-
 	private static boolean collationBarsAtBottom(ImpositionSettings settings) {
 		return settings.isGripperEnabled()
 				&& settings.getGripperEdge() == ImpositionSettings.GripperEdge.BOTTOM;
-	}
-
-	private static Rectangle2D.Double getLayoutArea(ImpositionSettings settings, double sheetWidth,
-			double sheetHeight, int folioCount, int pagesPerSide) throws IOException {
-		// Reserve extra space for the collation staircase on the bands that hold it.
-		double collationExtra = settings.isCollationMarks()
-				? Math.min(60, 8 * Math.max(0, folioCount - 1)) : 0;
-		double markBand = settings.isRegistrationMarks() || settings.isCollationMarks() ? 24 : 0;
-		boolean atBottom = collationBarsAtBottom(settings);
-		// 8-up has sections in both rows, so both top and bottom bands step with folios.
-		boolean bothVerticalBands = pagesPerSide == 8;
-		boolean sideBands = pagesPerSide == 4;
-		double left = settings.getMarginLeft() + markBand + (sideBands ? collationExtra : 0);
-		double right = settings.getMarginRight() + markBand + (sideBands ? collationExtra : 0);
-		double bottom = settings.getMarginBottom() + markBand
-				+ (bothVerticalBands || (!sideBands && atBottom) ? collationExtra : 0);
-		double top = settings.getMarginTop() + markBand
-				+ (bothVerticalBands || (!sideBands && !atBottom) ? collationExtra : 0);
-		if (settings.isGripperEnabled()) {
-			switch (settings.getGripperEdge()) {
-				case TOP -> top += settings.getGripperWidth();
-				case RIGHT -> right += settings.getGripperWidth();
-				case BOTTOM -> bottom += settings.getGripperWidth();
-				case LEFT -> left += settings.getGripperWidth();
-			}
-		}
-		double width = sheetWidth - left - right;
-		double height = sheetHeight - top - bottom;
-		if (width <= 0 || height <= 0) {
-			throw new IOException("Margins and gripper leave no printable area on the selected sheet.");
-		}
-		return new Rectangle2D.Double(left, bottom, width, height);
 	}
 
 	private static void expandFormForBleed(PageForm pageForm, double amount) {
@@ -626,19 +585,18 @@ public final class PdfImposer {
 			sheetsPerFolio = (sectionsPerFolio + sectionsPerSheet - 1) / sectionsPerSheet;
 			folioCount = (sourcePageCount + pagesPerFolio - 1) / pagesPerFolio;
 			int lastFolioStart = (folioCount - 1) * pagesPerFolio;
-			int lastFolioSheets = getFolioSheetCount(sourcePageCount, lastFolioStart,
-					sectionsPerSheet, sectionsPerFolio);
+			int lastFolioSheets = getFolioSheetCount(lastFolioStart);
 			lastFolioEmittedSections = Math.min(sectionsPerFolio, lastFolioSheets * sectionsPerSheet);
 			// Split the blank slots in the whole imposed book between its beginning and end as
 			// flyleaves (with an odd count, the extra blank page goes to the end).
-			int emittedPageCount = (folioCount - 1) * pagesPerFolio
-					+ PAGES_PER_SECTION * lastFolioEmittedSections;
+			int emittedPageCount = Math.toIntExact((long) (folioCount - 1) * pagesPerFolio
+					+ (long) PAGES_PER_SECTION * lastFolioEmittedSections);
 			frontFlyleaves = settings.isEqualFlyleaves()
 					? (emittedPageCount - sourcePageCount) / 2 : 0;
 			sheetCount = (folioCount - 1) * sheetsPerFolio + lastFolioSheets;
 			sheetWidth = Math.max(settings.getSheetWidth(), settings.getSheetHeight());
 			sheetHeight = Math.min(settings.getSheetWidth(), settings.getSheetHeight());
-			layoutArea = getLayoutArea(settings, sheetWidth, sheetHeight, folioCount, pagesPerSide);
+			layoutArea = createLayoutArea();
 			samplePage = importPage(sourceDocument, layerUtility, 0);
 			grid = ImpositionLayout.getStandardGrid(pagesPerSide);
 			cellWidth = layoutArea.width / grid[0];
@@ -646,11 +604,62 @@ public final class PdfImposer {
 			bleed = settings.isBleedEnabled() ? settings.getBleed() : 0;
 		}
 
+		private int getFolioSheetCount(int folioStart) {
+			int pagesInFolio = (int) Math.clamp((long) sourcePageCount - folioStart, 0L,
+					(long) PAGES_PER_SECTION * sectionsPerFolio);
+			int sectionsInFolio = (pagesInFolio + PAGES_PER_SECTION - 1) / PAGES_PER_SECTION;
+			return (sectionsInFolio + sectionsPerSheet - 1) / sectionsPerSheet;
+		}
+
+		private Rectangle2D.Double createLayoutArea() throws IOException {
+			Margins margins = addMarkAndCollationBands(new Margins(settings.getMarginLeft(),
+					settings.getMarginRight(), settings.getMarginBottom(), settings.getMarginTop()));
+			margins = applyGripper(margins);
+			double width = sheetWidth - margins.left() - margins.right();
+			double height = sheetHeight - margins.bottom() - margins.top();
+			if (width <= 0 || height <= 0) {
+				throw new IOException("Margins and gripper leave no printable area on the selected sheet.");
+			}
+			return new Rectangle2D.Double(margins.left(), margins.bottom(), width, height);
+		}
+
+		private Margins addMarkAndCollationBands(Margins margins) {
+			// Reserve extra space for the collation staircase on the bands that hold it.
+			double collationExtra = settings.isCollationMarks()
+					? Math.min(60, 8 * Math.max(0, folioCount - 1)) : 0;
+			double markBand = settings.isRegistrationMarks() || settings.isCollationMarks() ? 24 : 0;
+			boolean atBottom = collationBarsAtBottom(settings);
+			// 8-up has sections in both rows, so both top and bottom bands step with folios.
+			boolean bothVerticalBands = pagesPerSide == 8;
+			boolean sideBands = pagesPerSide == 4;
+			double sideExtra = markBand + (sideBands ? collationExtra : 0);
+			double bottomExtra = markBand + (bothVerticalBands || (!sideBands && atBottom) ? collationExtra : 0);
+			double topExtra = markBand + (bothVerticalBands || (!sideBands && !atBottom) ? collationExtra : 0);
+			return new Margins(margins.left() + sideExtra, margins.right() + sideExtra,
+					margins.bottom() + bottomExtra, margins.top() + topExtra);
+		}
+
+		private Margins applyGripper(Margins margins) {
+			if (!settings.isGripperEnabled()) {
+				return margins;
+			}
+			double gripper = settings.getGripperWidth();
+			return switch (settings.getGripperEdge()) {
+				case TOP -> new Margins(margins.left(), margins.right(), margins.bottom(), margins.top() + gripper);
+				case RIGHT -> new Margins(margins.left(), margins.right() + gripper, margins.bottom(), margins.top());
+				case BOTTOM -> new Margins(margins.left(), margins.right(), margins.bottom() + gripper, margins.top());
+				case LEFT -> new Margins(margins.left() + gripper, margins.right(), margins.bottom(), margins.top());
+			};
+		}
+
 		private SheetContext sheet(int outputPageIndex) {
 			int paperSheet = outputPageIndex / 2;
 			return new SheetContext(paperSheet, outputPageIndex % 2, paperSheet % sheetsPerFolio,
 					paperSheet / sheetsPerFolio * pagesPerFolio, paperSheet / sheetsPerFolio);
 		}
+	}
+
+	private record Margins(double left, double right, double bottom, double top) {
 	}
 
 	private record SheetContext(int paperSheet, int side, int sheetInFolio, int folioStart,

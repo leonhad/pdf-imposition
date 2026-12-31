@@ -997,6 +997,114 @@ public class PdfImposerTest {
 		}
 	}
 
+	@Test(expected = IllegalArgumentException.class)
+	public void rejectsEmptySourceDocuments() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			PdfImposer.createImposedDocument(sourceDocument,
+					ImpositionSettings.builder().sheetSize(792, 612).build());
+		}
+	}
+
+	@Test(expected = IllegalArgumentException.class)
+	public void rejectsNullImpositionSettings() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			addColorPage(sourceDocument, Color.RED, false);
+			PdfImposer.createImposedDocument(sourceDocument, null);
+		}
+	}
+
+	@Test(expected = IOException.class)
+	public void rejectsPagesWithInvalidDimensionsInTwoUp() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			PDPage page = new PDPage(new PDRectangle(0, 0, 0, 0));
+			sourceDocument.addPage(page);
+			PdfImposer.createTwoUpDocument(sourceDocument);
+		}
+	}
+
+	@Test(expected = IOException.class)
+	public void rejectsBleedLargerThanTheImposedCell() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			addColorPage(sourceDocument, Color.RED, false);
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(200, 200)
+					.pagesPerSheet(2)
+					.folioSections(1)
+					.bleed(true, 100)
+					.build();
+			PdfImposer.createImposedDocument(sourceDocument, settings);
+		}
+	}
+
+	@Test(expected = IOException.class)
+	public void rejectSettingsLeavingNoPrintableArea() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			addColorPage(sourceDocument, Color.RED, false);
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(200, 200)
+					.margins(100, 100, 100, 100)
+					.build();
+			PdfImposer.createImposedDocument(sourceDocument, settings);
+		}
+	}
+
+	@Test
+	public void supportsTopAndLeftGripperEdgesWithRegistrationMarks() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			addColorPage(sourceDocument, Color.RED, false);
+			for (ImpositionSettings.GripperEdge edge : new ImpositionSettings.GripperEdge[] {
+					ImpositionSettings.GripperEdge.TOP, ImpositionSettings.GripperEdge.LEFT}) {
+				ImpositionSettings settings = ImpositionSettings.builder()
+						.sheetSize(792, 612)
+						.pagesPerSheet(2)
+						.folioSections(1)
+						.registrationMarks(true)
+						.gripper(true, 30, edge)
+						.build();
+				try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+					BufferedImage sheet = new PDFRenderer(imposedDocument).renderImage(0);
+					assertTrue(sheet.getWidth() > 0);
+				}
+			}
+		}
+	}
+
+	@Test
+	public void skipsUnusedFourUpSectionOnPartialFolio() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			addColorPage(sourceDocument, Color.RED, false);
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(4)
+					.folioSections(1)
+					.collationMarks(true)
+					.build();
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				assertEquals(2, imposedDocument.getNumberOfPages());
+			}
+		}
+	}
+
+	@Test
+	public void drawsFourUpCollationMarksWithoutCreepCompensation() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			for (int page = 0; page < 5; page++) {
+				addColorPage(sourceDocument, Color.RED, false);
+			}
+			ImpositionSettings settings = ImpositionSettings.builder()
+					.sheetSize(792, 612)
+					.pagesPerSheet(4)
+					.folioSections(3)
+					.collationMarks(true)
+					.creepCompensation(false, 0.284)
+					.build();
+			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+				BufferedImage sheet = new PDFRenderer(imposedDocument).renderImage(0);
+				assertTrue(sheet.getWidth() > 0);
+			}
+		}
+	}
+
 	private void assertCreepOffsets(int pagesPerSheet, int folioSections, int outputPageIndex,
 			double[][] expectedDx, double[][] expectedDy) throws Exception {
 		assertCreepOffsets(pagesPerSheet, folioSections, outputPageIndex, expectedDx, expectedDy, false);

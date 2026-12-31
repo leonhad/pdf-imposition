@@ -97,7 +97,7 @@ public class AboutForm extends JDialog {
 		setLocationRelativeTo(owner);
 	}
 
-	private static double displayScale(Component component) {
+	static double displayScale(Component component) {
 		GraphicsConfiguration gc = component != null ? component.getGraphicsConfiguration() : null;
 		double scale = gc != null ? gc.getDefaultTransform().getScaleX() : 1.0;
 		// On macOS Retina the scaling applies to the off-screen buffer, so the
@@ -109,7 +109,7 @@ public class AboutForm extends JDialog {
 		return scale;
 	}
 
-	private static BufferedImage loadIcon(String path) {
+	static BufferedImage loadIcon(String path) {
 		try {
 			return ImageIO.read(AboutForm.class.getResource(path));
 		} catch (IOException e) {

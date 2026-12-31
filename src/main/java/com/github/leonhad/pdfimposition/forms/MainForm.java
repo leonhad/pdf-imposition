@@ -416,7 +416,7 @@ public class MainForm extends JFrame {
 				Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()));
 	}
 
-	private static Image loadApplicationIcon() {
+	static Image loadApplicationIcon() {
 		try (InputStream stream = MainForm.class.getResourceAsStream("/images/icon.png")) {
 			if (stream == null) {
 				return null;
@@ -730,7 +730,7 @@ public class MainForm extends JFrame {
 		}
 	}
 
-	private static boolean showPrintDialog(PrinterJob printerJob) throws Exception {
+	static boolean showPrintDialog(PrinterJob printerJob) throws PrintDialogException {
 		boolean[] approved = {false};
 		Exception[] dialogFailure = {null};
 		try {
@@ -749,12 +749,20 @@ public class MainForm extends JFrame {
 			dialogFailure[0] = cause instanceof Exception exception ? exception : e;
 		}
 		if (dialogFailure[0] != null) {
-			throw dialogFailure[0];
+			throw new PrintDialogException(dialogFailure[0]);
 		}
 		return approved[0];
 	}
 
-	private static Throwable closePrintDocument(PDDocument imposedDocument, Throwable failure,
+	static final class PrintDialogException extends Exception {
+		private static final long serialVersionUID = 1L;
+
+		private PrintDialogException(Throwable cause) {
+			super(cause);
+		}
+	}
+
+	static Throwable closePrintDocument(PDDocument imposedDocument, Throwable failure,
 			boolean cancelled) {
 		if (imposedDocument == null) {
 			return failure;
