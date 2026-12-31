@@ -16,7 +16,10 @@ import java.awt.Insets;
 import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Rectangle;
-import java.awt.print.PrinterException;
+import java.awt.print.PageFormat;
+import java.awt.print.Pageable;
+import java.awt.print.Printable;
+import java.awt.print.PrinterAbortException;
 import java.awt.print.PrinterJob;
 import java.awt.event.MouseWheelEvent;
 import java.awt.event.KeyEvent;
@@ -24,6 +27,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -33,6 +37,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 
 import javax.swing.AbstractButton;
@@ -46,6 +52,7 @@ import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -54,6 +61,7 @@ import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JProgressBar;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
@@ -72,6 +80,7 @@ import lombok.extern.java.Log;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.printing.Orientation;
 import org.apache.pdfbox.printing.PDFPageable;
 import org.apache.pdfbox.rendering.PDFRenderer;
 
@@ -85,6 +94,9 @@ public class MainForm extends JFrame {
 	private static final String BASE_TITLE = "PDF Imposition";
 	private static final double MIN_ZOOM = 0.25;
 	private static final double MAX_ZOOM = 4.0;
+	// Rasterize imposed sheets when printing. Vector printing of many clipped/rotated
+	// pages records a very large GDI/EMF spool on Windows (gigabytes for small PDFs).
+	private static final float PRINT_RASTER_DPI = 300f;
 
 	private final JPanel pagesView = new JPanel();
 	private final JScrollPane pageScrollPane = new JScrollPane(pagesView);
@@ -110,9 +122,12 @@ public class MainForm extends JFrame {
 	private final JButton saveImposedButton = new JButton();
 	private final JButton printImposedButton = new JButton();
 	private final JToggleButton previewImposedButton = new JToggleButton();
+	private final JDialog printProgressDialog = new JDialog(this, "Printing", true);
+	private final JProgressBar printProgressBar = new JProgressBar();
+	private final JLabel printProgressStatus = new JLabel("Printing...");
+	private final JButton cancelPrintButton = new JButton("Cancel");
 	private final JMenuItem saveMenuItem = new JMenuItem("Save");
-	private final JMenuItem printMenuItem = new JMenuItem("Print");
-	private final JMenuItem printImposedMenuItem = new JMenuItem("Print imposed version");
+	private final JMenuItem printImposedMenuItem = new JMenuItem("Print");
 	private final JMenuItem zoomInMenuItem = new JMenuItem("Zoom in");
 	private final JMenuItem zoomOutMenuItem = new JMenuItem("Zoom out");
 	private final JMenuItem zoom100MenuItem = new JMenuItem("100% zoom");
@@ -154,6 +169,8 @@ public class MainForm extends JFrame {
 	private boolean printingImposed;
 	private boolean generatingPreview;
 	private volatile int previewRequestVersion;
+	private final AtomicBoolean cancelPrintRequested = new AtomicBoolean();
+	private final AtomicReference<PrinterJob> activePrintJob = new AtomicReference<>();
 
 	private PaperSizeChoice previousPaperSize;
 	private Path sourcePath;
@@ -172,6 +189,7 @@ public class MainForm extends JFrame {
 		setJMenuBar(createMenuBar());
 		add(createToolBar(), BorderLayout.NORTH);
 		initializePaperControls();
+		createPrintProgressDialog();
 		addPropertyChangeListener("graphicsConfiguration", event -> {
 			if (viewedDocument != null && !pageViews.isEmpty()) {
 				rerenderVisiblePages();
@@ -297,15 +315,12 @@ public class MainForm extends JFrame {
 		openMenuItem.addActionListener(event -> choosePdfToOpen());
 		saveMenuItem.setEnabled(false);
 		saveMenuItem.addActionListener(event -> chooseImposedOutput());
-		printMenuItem.setEnabled(false);
-		printMenuItem.addActionListener(event -> printPdf());
 		printImposedMenuItem.setEnabled(false);
 		printImposedMenuItem.addActionListener(event -> printImposedPdf());
 		JMenuItem exitMenuItem = new JMenuItem("Exit");
 		exitMenuItem.addActionListener(event -> dispose());
 		fileMenu.add(openMenuItem);
 		fileMenu.add(saveMenuItem);
-		fileMenu.add(printMenuItem);
 		fileMenu.add(printImposedMenuItem);
 		fileMenu.addSeparator();
 		fileMenu.add(exitMenuItem);
@@ -507,30 +522,76 @@ public class MainForm extends JFrame {
 		generateImposedPreview(previewDocument != null);
 	}
 
-	private void printPdf() {
-		if (document == null || document.getNumberOfPages() == 0) {
+	private void createPrintProgressDialog() {
+		printProgressDialog.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
+		printProgressBar.setPreferredSize(new Dimension(260, 22));
+		printProgressBar.setStringPainted(true);
+		JPanel progressPanel = new JPanel(new BorderLayout(8, 10));
+		progressPanel.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+		progressPanel.add(printProgressStatus, BorderLayout.NORTH);
+		progressPanel.add(printProgressBar, BorderLayout.CENTER);
+		JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+		cancelPrintButton.addActionListener(event -> cancelPrint());
+		buttons.add(cancelPrintButton);
+		progressPanel.add(buttons, BorderLayout.SOUTH);
+		printProgressDialog.setContentPane(progressPanel);
+		printProgressDialog.pack();
+	}
+
+	private void showPrintProgressDialog(int pageCount) {
+		if (disposed || !printingImposed || cancelPrintRequested.get()) {
 			return;
 		}
+		printProgressBar.setIndeterminate(false);
+		printProgressBar.setMinimum(0);
+		printProgressBar.setMaximum(Math.max(1, pageCount));
+		printProgressBar.setValue(0);
+		printProgressStatus.setText("Printing page 1 of " + pageCount + "...");
+		cancelPrintButton.setEnabled(true);
+		printProgressDialog.setLocationRelativeTo(this);
+		printProgressDialog.setVisible(true);
+	}
 
-		PDDocument documentToPrint = document;
-		PrinterJob printerJob = PrinterJob.getPrinterJob();
-		printerJob.setPageable(new PDFPageable(documentToPrint));
-		if (!printerJob.printDialog()) {
-			return;
+	private void cancelPrint() {
+		cancelPrintRequested.set(true);
+		cancelPrintButton.setEnabled(false);
+		printProgressStatus.setText("Cancelling print...");
+		PrinterJob printerJob = activePrintJob.get();
+		if (printerJob != null) {
+			printerJob.cancel();
 		}
+	}
 
-		renderExecutor.execute(() -> {
-			try {
-				printerJob.print();
-			} catch (PrinterException e) {
-				log.log(Level.SEVERE, e.getMessage(), e);
-				SwingUtilities.invokeLater(() -> {
-					if (!disposed) {
-						showError(e.getMessage());
-					}
-				});
+	private Pageable createPrintProgressPageable(Pageable delegate, int pageCount) {
+		return new Pageable() {
+			@Override
+			public int getNumberOfPages() {
+				return delegate.getNumberOfPages();
 			}
-		});
+
+			@Override
+			public PageFormat getPageFormat(int pageIndex) {
+				return delegate.getPageFormat(pageIndex);
+			}
+
+			@Override
+			public Printable getPrintable(int pageIndex) {
+				Printable printable = delegate.getPrintable(pageIndex);
+				return (graphics, pageFormat, index) -> {
+					if (cancelPrintRequested.get() || disposed) {
+						throw new PrinterAbortException();
+					}
+					SwingUtilities.invokeLater(() -> {
+						if (!disposed && printingImposed) {
+							printProgressBar.setValue(Math.min(pageCount, index + 1));
+							printProgressStatus.setText("Printing page " + (index + 1)
+									+ " of " + pageCount + "...");
+						}
+					});
+					return printable.print(graphics, pageFormat, index);
+				};
+			}
+		};
 	}
 
 	private void printImposedPdf() {
@@ -540,70 +601,78 @@ public class MainForm extends JFrame {
 
 		ImpositionSettings settings = createImpositionSettings();
 		PDDocument sourceDocument = document;
+		cancelPrintRequested.set(false);
 		printingImposed = true;
 		updatePageControls();
-		renderExecutor.execute(() -> {
-			PDDocument imposedDocument = null;
-			Exception failure = null;
-			try {
-				imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings);
-			} catch (Exception e) {
-				failure = e;
-			}
-
-			PDDocument documentToPrint = imposedDocument;
-			Exception imposeFailure = failure;
-			SwingUtilities.invokeLater(() -> showImposedPrintDialog(documentToPrint, imposeFailure));
-		});
+		try {
+			renderExecutor.execute(() -> printImposedDocument(sourceDocument, settings));
+		} catch (RuntimeException e) {
+			finishImposedPrint(e);
+		}
 	}
 
-	private void showImposedPrintDialog(PDDocument imposedDocument, Exception imposeFailure) {
-		if (imposeFailure != null) {
-			finishImposedPrint(imposeFailure);
-			return;
-		}
-		if (disposed) {
-			closeImposedDocument(imposedDocument);
-			finishImposedPrint(null);
-			return;
-		}
-
-		PrinterJob printerJob;
+	private void printImposedDocument(PDDocument sourceDocument, ImpositionSettings settings) {
+		PDDocument imposedDocument = null;
+		Throwable failure = null;
 		try {
-			printerJob = PrinterJob.getPrinterJob();
-			printerJob.setPageable(new PDFPageable(imposedDocument));
-			if (!printerJob.printDialog()) {
-				closeImposedDocument(imposedDocument);
-				finishImposedPrint(null);
+			imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings);
+			if (cancelPrintRequested.get() || disposed) {
 				return;
 			}
-		} catch (Exception e) {
-			closeImposedDocument(imposedDocument);
-			finishImposedPrint(e);
-			return;
-		}
-
-		renderExecutor.execute(() -> {
-			Exception failure = null;
+			PrinterJob printerJob = PrinterJob.getPrinterJob();
+			PDFPageable pageable = new PDFPageable(imposedDocument, Orientation.AUTO,
+					false, PRINT_RASTER_DPI, true);
+			printerJob.setPageable(pageable);
+			boolean[] approved = {false};
+			Throwable[] dialogFailure = {null};
 			try {
-				printerJob.print();
-			} catch (Exception e) {
+				SwingUtilities.invokeAndWait(() -> {
+					try {
+						approved[0] = printerJob.printDialog();
+					} catch (Throwable e) {
+						dialogFailure[0] = e;
+					}
+				});
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				dialogFailure[0] = e;
+			} catch (InvocationTargetException e) {
+				dialogFailure[0] = e.getCause();
+			}
+			if (dialogFailure[0] != null) {
+				throw dialogFailure[0];
+			}
+			if (!approved[0] || cancelPrintRequested.get() || disposed) {
+				return;
+			}
+
+			int pageCount = imposedDocument.getNumberOfPages();
+			activePrintJob.set(printerJob);
+			SwingUtilities.invokeLater(() -> showPrintProgressDialog(pageCount));
+			printerJob.setPageable(createPrintProgressPageable(pageable, pageCount));
+			printerJob.print();
+		} catch (Throwable e) {
+			if (!(e instanceof PrinterAbortException) && !cancelPrintRequested.get()) {
 				failure = e;
-			} finally {
+			}
+		} finally {
+			activePrintJob.set(null);
+			if (imposedDocument != null) {
 				try {
 					imposedDocument.close();
 				} catch (IOException e) {
 					if (failure == null) {
-						failure = e;
+						if (!cancelPrintRequested.get()) {
+							failure = e;
+						}
 					} else {
 						failure.addSuppressed(e);
 					}
 				}
 			}
-
-			Exception printFailure = failure;
+			Throwable printFailure = failure;
 			SwingUtilities.invokeLater(() -> finishImposedPrint(printFailure));
-		});
+		}
 	}
 
 	private void closeImposedDocument(PDDocument imposedDocument) {
@@ -621,13 +690,17 @@ public class MainForm extends JFrame {
 		}
 	}
 
-	private void finishImposedPrint(Exception failure) {
+	private void finishImposedPrint(Throwable failure) {
 		printingImposed = false;
+		activePrintJob.set(null);
+		printProgressDialog.dispose();
 		updatePageControls();
-		if (failure != null) {
-			log.log(Level.SEVERE, failure.getMessage(), failure);
+		boolean cancelled = cancelPrintRequested.get();
+		if (failure != null && !cancelled) {
+			String message = failure.getMessage() == null ? failure.toString() : failure.getMessage();
+			log.log(Level.SEVERE, message, failure);
 			if (!disposed) {
-				showError(failure.getMessage());
+				showError(message);
 			}
 		}
 	}
@@ -1198,7 +1271,6 @@ public class MainForm extends JFrame {
 			saveImposedButton.setEnabled(false);
 			saveMenuItem.setEnabled(false);
 			printImposedButton.setEnabled(false);
-			printMenuItem.setEnabled(false);
 			printImposedMenuItem.setEnabled(false);
 			previewImposedButton.setEnabled(false);
 			previewImposedMenuItem.setEnabled(false);
@@ -1228,7 +1300,6 @@ public class MainForm extends JFrame {
 		boolean canSave = hasSource && !savingImposed;
 		saveImposedButton.setEnabled(canSave);
 		saveMenuItem.setEnabled(canSave);
-		printMenuItem.setEnabled(true);
 		printImposedButton.setEnabled(hasSource && !printingImposed);
 		printImposedMenuItem.setEnabled(hasSource && !printingImposed);
 		boolean canPreview = hasSource;
