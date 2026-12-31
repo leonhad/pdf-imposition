@@ -31,7 +31,7 @@ final class PrintSettingsDialog extends JDialog {
 		this.settings = settings;
 		setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
-		List<PrinterChoice> choices = printerChoices(settings.getPrinterName());
+		List<PrinterChoice> choices = printerChoices(settings.getPrinterName(), PrinterJob.lookupPrintServices());
 		printerChoices = new JComboBox<>(choices.toArray(PrinterChoice[]::new));
 		for (PrinterChoice choice : choices) {
 			if (java.util.Objects.equals(choice.printerName(), settings.getPrinterName())) {
@@ -103,11 +103,11 @@ final class PrintSettingsDialog extends JDialog {
 		dispose();
 	}
 
-	private static List<PrinterChoice> printerChoices(String selectedPrinterName) {
+	static List<PrinterChoice> printerChoices(String selectedPrinterName, PrintService... printServices) {
 		List<PrinterChoice> choices = new ArrayList<>();
 		choices.add(new PrinterChoice("System default", null));
 		boolean selectedPrinterFound = selectedPrinterName == null;
-		for (PrintService service : PrinterJob.lookupPrintServices()) {
+		for (PrintService service : printServices) {
 			String name = service.getName();
 			choices.add(new PrinterChoice(name, name));
 			if (name.equals(selectedPrinterName)) {
@@ -120,7 +120,7 @@ final class PrintSettingsDialog extends JDialog {
 		return choices;
 	}
 
-	private record PrinterChoice(String label, String printerName) {
+	record PrinterChoice(String label, String printerName) {
 		@Override
 		public String toString() {
 			return label;
