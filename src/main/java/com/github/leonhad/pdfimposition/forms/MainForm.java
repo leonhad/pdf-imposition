@@ -187,8 +187,8 @@ public class MainForm extends JFrame {
 		bindPageNavigation(KeyEvent.VK_PAGE_DOWN, 1);
 
 		JPanel navigation = new JPanel(new FlowLayout());
-		previousButton.addActionListener(event -> showPage(currentPage - 1));
-		nextButton.addActionListener(event -> showPage(currentPage + 1));
+		previousButton.addActionListener(event -> showPage(currentPage - 1, true));
+		nextButton.addActionListener(event -> showPage(currentPage + 1, true));
 		pageNumberField.setHorizontalAlignment(JTextField.CENTER);
 		pageNumberField.setEnabled(false);
 		pageNumberField.addActionListener(event -> showPageFromField());
@@ -381,7 +381,7 @@ public class MainForm extends JFrame {
 			pageNumber.setText("No pages");
 		} else {
 			createPageViews();
-			showPage(targetPage);
+			showPage(targetPage, true);
 			requestPageRender(targetPage);
 		}
 		pagesView.revalidate();
@@ -620,9 +620,9 @@ public class MainForm extends JFrame {
 
 	private void bindPageNavigation(int keyCode, int pageDelta) {
 		KeyStroke keyStroke = KeyStroke.getKeyStroke(keyCode, 0);
-		pageScrollPane.registerKeyboardAction(event -> showPage(currentPage + pageDelta),
+		pageScrollPane.registerKeyboardAction(event -> showPage(currentPage + pageDelta, true),
 				keyStroke, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
-		getRootPane().registerKeyboardAction(event -> showPage(currentPage + pageDelta),
+		getRootPane().registerKeyboardAction(event -> showPage(currentPage + pageDelta, true),
 				keyStroke, JComponent.WHEN_IN_FOCUSED_WINDOW);
 	}
 
@@ -980,6 +980,10 @@ public class MainForm extends JFrame {
 	}
 
 	private void showPage(int pageIndex) {
+		showPage(pageIndex, false);
+	}
+
+	private void showPage(int pageIndex, boolean scrollToTop) {
 		if (viewedDocument == null || pageIndex < 0 || pageIndex >= pageViews.size()) {
 			return;
 		}
@@ -987,6 +991,9 @@ public class MainForm extends JFrame {
 		currentPage = pageIndex;
 		JLabel pageView = pageViews.get(pageIndex);
 		pageView.scrollRectToVisible(new Rectangle(0, 0, pageView.getWidth(), pageView.getHeight()));
+		if (scrollToTop) {
+			SwingUtilities.invokeLater(() -> pageScrollPane.getVerticalScrollBar().setValue(pageView.getY()));
+		}
 		requestPageRender(pageIndex);
 		updatePageControls();
 	}
@@ -1002,7 +1009,7 @@ public class MainForm extends JFrame {
 				pageNumberField.setText(String.valueOf(currentPage + 1));
 				return;
 			}
-			showPage(page - 1);
+			showPage(page - 1, true);
 		} catch (NumberFormatException e) {
 			pageNumberField.setText(String.valueOf(currentPage + 1));
 		}
