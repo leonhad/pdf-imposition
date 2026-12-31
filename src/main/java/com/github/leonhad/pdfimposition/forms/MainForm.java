@@ -8,6 +8,7 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
+import java.awt.Taskbar;
 import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
 import java.awt.Image;
@@ -16,6 +17,7 @@ import java.awt.Insets;
 import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.Rectangle;
+import java.awt.Toolkit;
 import java.awt.print.PageFormat;
 import java.awt.print.Pageable;
 import java.awt.print.Printable;
@@ -27,6 +29,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +46,7 @@ import java.util.logging.Level;
 
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.ButtonGroup;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
@@ -74,6 +78,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
 import javax.swing.filechooser.FileNameExtensionFilter;
+import javax.imageio.ImageIO;
 
 import lombok.extern.java.Log;
 
@@ -185,6 +190,17 @@ public class MainForm extends JFrame {
 		setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
 		setTitle(BASE_TITLE);
+		Image applicationIcon = loadApplicationIcon();
+		if (applicationIcon != null) {
+			setIconImage(applicationIcon);
+			if (Taskbar.isTaskbarSupported()) {
+				try {
+					Taskbar.getTaskbar().setIconImage(applicationIcon);
+				} catch (RuntimeException e) {
+					log.log(Level.FINE, "Unable to set taskbar icon", e);
+				}
+			}
+		}
 		setLayout(new BorderLayout());
 		setJMenuBar(createMenuBar());
 		add(createToolBar(), BorderLayout.NORTH);
@@ -310,27 +326,55 @@ public class MainForm extends JFrame {
 	}
 
 	private JMenuBar createMenuBar() {
+		JMenuBar menuBar = new JMenuBar();
+		boolean macOs = isMacOs();
+		JMenuItem aboutMenuItem = new JMenuItem(macOs ? "About " + getTitle() : "About");
+		aboutMenuItem.addActionListener(event -> new AboutForm(this));
+		if (!macOs) {
+			aboutMenuItem.setMnemonic(KeyEvent.VK_A);
+			aboutMenuItem.setAccelerator(KeyStroke.getKeyStroke("F1"));
+		}
+		if (macOs) {
+			// macOS puts About and Quit in the application menu, not in File/Help.
+			JMenu appMenu = new JMenu(getTitle());
+			appMenu.add(aboutMenuItem);
+			appMenu.addSeparator();
+			JMenuItem quitMenuItem = new JMenuItem("Quit " + getTitle());
+			setMenuShortcut(quitMenuItem, KeyEvent.VK_Q);
+			quitMenuItem.addActionListener(event -> dispose());
+			appMenu.add(quitMenuItem);
+			menuBar.add(appMenu);
+		}
+
 		JMenu fileMenu = new JMenu("File");
 		JMenuItem openMenuItem = new JMenuItem("Open");
+		setMenuShortcut(openMenuItem, KeyEvent.VK_O);
 		openMenuItem.addActionListener(event -> choosePdfToOpen());
 		saveMenuItem.setEnabled(false);
+		setMenuShortcut(saveMenuItem, KeyEvent.VK_S);
 		saveMenuItem.addActionListener(event -> chooseImposedOutput());
 		printImposedMenuItem.setEnabled(false);
+		setMenuShortcut(printImposedMenuItem, KeyEvent.VK_P);
 		printImposedMenuItem.addActionListener(event -> printImposedPdf());
-		JMenuItem exitMenuItem = new JMenuItem("Exit");
-		exitMenuItem.addActionListener(event -> dispose());
 		fileMenu.add(openMenuItem);
 		fileMenu.add(saveMenuItem);
 		fileMenu.add(printImposedMenuItem);
-		fileMenu.addSeparator();
-		fileMenu.add(exitMenuItem);
+		if (!macOs) {
+			JMenuItem exitMenuItem = new JMenuItem("Exit");
+			exitMenuItem.addActionListener(event -> dispose());
+			fileMenu.addSeparator();
+			fileMenu.add(exitMenuItem);
+		}
 
 		JMenu viewMenu = new JMenu("View");
 		zoomInMenuItem.setEnabled(false);
+		setMenuShortcut(zoomInMenuItem, KeyEvent.VK_EQUALS);
 		zoomInMenuItem.addActionListener(event -> setZoomFactor(zoomFactor + 0.25));
 		zoomOutMenuItem.setEnabled(false);
+		setMenuShortcut(zoomOutMenuItem, KeyEvent.VK_MINUS);
 		zoomOutMenuItem.addActionListener(event -> setZoomFactor(zoomFactor - 0.25));
 		zoom100MenuItem.setEnabled(false);
+		setMenuShortcut(zoom100MenuItem, KeyEvent.VK_0);
 		zoom100MenuItem.addActionListener(event -> setZoomFactor(1.0));
 		fitPageMenuItem.setEnabled(false);
 		fitPageMenuItem.addActionListener(event -> fitPageToViewport());
@@ -347,10 +391,39 @@ public class MainForm extends JFrame {
 		viewMenu.addSeparator();
 		viewMenu.add(previewImposedMenuItem);
 
-		JMenuBar menuBar = new JMenuBar();
 		menuBar.add(fileMenu);
 		menuBar.add(viewMenu);
+		if (!macOs) {
+			JMenu helpMenu = new JMenu("Help");
+			helpMenu.setMnemonic(KeyEvent.VK_H);
+			helpMenu.add(aboutMenuItem);
+			menuBar.add(Box.createHorizontalGlue());
+			menuBar.add(helpMenu);
+		}
+
 		return menuBar;
+	}
+
+	private static boolean isMacOs() {
+		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+	}
+
+	private static void setMenuShortcut(JMenuItem item, int keyCode) {
+		// Ctrl on Windows/Linux, Cmd on macOS.
+		item.setAccelerator(KeyStroke.getKeyStroke(keyCode,
+				Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()));
+	}
+
+	private static Image loadApplicationIcon() {
+		try (InputStream stream = MainForm.class.getResourceAsStream("/images/icon.png")) {
+			if (stream == null) {
+				return null;
+			}
+			return ImageIO.read(stream);
+		} catch (IOException e) {
+			log.log(Level.WARNING, "Unable to load application icon", e);
+			return null;
+		}
 	}
 
 	private void choosePdfToOpen() {
@@ -375,6 +448,8 @@ public class MainForm extends JFrame {
 
 		PDDocument previousDocument = document;
 		PDDocument previousPreview = previewDocument;
+		previewRequestVersion++;
+		generatingPreview = false;
 		document = openedDocument;
 		renderer = new PDFRenderer(openedDocument);
 		previewDocument = null;
@@ -384,6 +459,8 @@ public class MainForm extends JFrame {
 		sourcePath = openedPath;
 		Path fileName = sourcePath.getFileName();
 		displayViewedDocument(fileName == null ? sourcePath.toString() : fileName.toString());
+		// Imposed preview is enabled by default when a PDF is opened.
+		generateImposedPreview(false);
 
 		if (previousDocument != null) {
 			closeDocumentInBackground(previousDocument);
@@ -1628,11 +1705,11 @@ public class MainForm extends JFrame {
 		}
 	}
 
-	private static class HiDpiImageIcon extends ImageIcon {
+	static class HiDpiImageIcon extends ImageIcon {
 		private final int logicalWidth;
 		private final int logicalHeight;
 
-		private HiDpiImageIcon(Image image, double scale) {
+		HiDpiImageIcon(Image image, double scale) {
 			super(image);
 			logicalWidth = (int) Math.round(image.getWidth(null) / scale);
 			logicalHeight = (int) Math.round(image.getHeight(null) / scale);
@@ -1650,7 +1727,18 @@ public class MainForm extends JFrame {
 
 		@Override
 		public synchronized void paintIcon(Component component, Graphics graphics, int x, int y) {
-			graphics.drawImage(getImage(), x, y, logicalWidth, logicalHeight, component);
+			Graphics2D g2 = (Graphics2D) graphics.create();
+			try {
+				g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+						RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+				g2.setRenderingHint(RenderingHints.KEY_RENDERING,
+						RenderingHints.VALUE_RENDER_QUALITY);
+				g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+						RenderingHints.VALUE_ANTIALIAS_ON);
+				g2.drawImage(getImage(), x, y, logicalWidth, logicalHeight, component);
+			} finally {
+				g2.dispose();
+			}
 		}
 	}
 }
