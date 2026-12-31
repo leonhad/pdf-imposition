@@ -109,7 +109,7 @@ public class AboutForm extends JDialog {
 
 	private static BufferedImage loadIcon(String path) {
 		try {
-			return ImageIO.read(MainForm.class.getResource(path));
+			return ImageIO.read(AboutForm.class.getResource(path));
 		} catch (IOException e) {
 			return null;
 		}
