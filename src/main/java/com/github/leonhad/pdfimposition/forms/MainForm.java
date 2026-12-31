@@ -574,7 +574,14 @@ public class MainForm extends JFrame {
 		viewedDocument = previewDocument;
 		viewedRenderer = previewRenderer;
 		Path fileName = sourcePath == null ? null : sourcePath.getFileName();
-		String baseName = fileName == null ? (sourcePath == null ? "PDF" : sourcePath.toString()) : fileName.toString();
+		String baseName;
+		if (fileName != null) {
+			baseName = fileName.toString();
+		} else if (sourcePath != null) {
+			baseName = sourcePath.toString();
+		} else {
+			baseName = "PDF";
+		}
 		displayViewedDocument("Imposed preview - " + baseName, preserveView, pageToKeep, zoomToKeep);
 		if (oldPreview != null) {
 			closeImposedDocument(oldPreview);
@@ -702,27 +709,7 @@ public class MainForm extends JFrame {
 			PDFPageable pageable = new PDFPageable(imposedDocument, Orientation.AUTO,
 					false, PRINT_RASTER_DPI, true);
 			printerJob.setPageable(pageable);
-			boolean[] approved = {false};
-			Exception[] dialogFailure = {null};
-			try {
-				SwingUtilities.invokeAndWait(() -> {
-					try {
-						approved[0] = printerJob.printDialog();
-					} catch (RuntimeException e) {
-						dialogFailure[0] = e;
-					}
-				});
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				dialogFailure[0] = e;
-			} catch (InvocationTargetException e) {
-				Throwable cause = e.getCause();
-				dialogFailure[0] = cause instanceof Exception ? (Exception) cause : e;
-			}
-			if (dialogFailure[0] != null) {
-				throw dialogFailure[0];
-			}
-			if (!approved[0] || cancelPrintRequested.get() || disposed) {
+			if (!showPrintDialog(printerJob) || cancelPrintRequested.get() || disposed) {
 				return;
 			}
 
@@ -737,22 +724,50 @@ public class MainForm extends JFrame {
 			}
 		} finally {
 			activePrintJob.set(null);
-			if (imposedDocument != null) {
-				try {
-					imposedDocument.close();
-				} catch (IOException e) {
-					if (failure == null) {
-						if (!cancelPrintRequested.get()) {
-							failure = e;
-						}
-					} else {
-						failure.addSuppressed(e);
-					}
-				}
-			}
+			failure = closePrintDocument(imposedDocument, failure, cancelPrintRequested.get());
 			Throwable printFailure = failure;
 			SwingUtilities.invokeLater(() -> finishImposedPrint(printFailure));
 		}
+	}
+
+	private static boolean showPrintDialog(PrinterJob printerJob) throws Exception {
+		boolean[] approved = {false};
+		Exception[] dialogFailure = {null};
+		try {
+			SwingUtilities.invokeAndWait(() -> {
+				try {
+					approved[0] = printerJob.printDialog();
+				} catch (RuntimeException e) {
+					dialogFailure[0] = e;
+				}
+			});
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			dialogFailure[0] = e;
+		} catch (InvocationTargetException e) {
+			Throwable cause = e.getCause();
+			dialogFailure[0] = cause instanceof Exception exception ? exception : e;
+		}
+		if (dialogFailure[0] != null) {
+			throw dialogFailure[0];
+		}
+		return approved[0];
+	}
+
+	private static Throwable closePrintDocument(PDDocument imposedDocument, Throwable failure,
+			boolean cancelled) {
+		if (imposedDocument == null) {
+			return failure;
+		}
+		try {
+			imposedDocument.close();
+		} catch (IOException e) {
+			if (failure == null) {
+				return cancelled ? null : e;
+			}
+			failure.addSuppressed(e);
+		}
+		return failure;
 	}
 
 	private void closeImposedDocument(PDDocument imposedDocument) {
@@ -806,7 +821,7 @@ public class MainForm extends JFrame {
 	private void initializePaperControls() {
 		PaperSizeChoice defaultPaper = PaperSizeChoice.defaultForLocale();
 		paperSize.setSelectedItem(defaultPaper);
-		previousPaperSize = defaultPaper;
+		AtomicReference<PaperSizeChoice> previousPaperSize = new AtomicReference<>(defaultPaper);
 		pagesPerSheet.setLayout(new BoxLayout(pagesPerSheet, BoxLayout.Y_AXIS));
 		ButtonGroup pagesPerSheetGroup = new ButtonGroup();
 		addPagesPerSheetOption(pagesPerSheetGroup, pagesPerSheet2, 2);
@@ -817,11 +832,12 @@ public class MainForm extends JFrame {
 			if (selected == null) {
 				return;
 			}
-			if (selected.custom && previousPaperSize != null && !previousPaperSize.custom) {
-				customWidthMm.setValue(previousPaperSize.widthMm);
-				customHeightMm.setValue(previousPaperSize.heightMm);
+			PaperSizeChoice previous = previousPaperSize.get();
+			if (selected.custom && previous != null && !previous.custom) {
+				customWidthMm.setValue(previous.widthMm);
+				customHeightMm.setValue(previous.heightMm);
 			}
-			previousPaperSize = selected;
+			previousPaperSize.set(selected);
 			updateCustomPaperControls();
 			refreshImposedPreviewIfActive();
 		});
@@ -970,8 +986,7 @@ public class MainForm extends JFrame {
 	}
 
 	private void updateCustomPaperControls() {
-		boolean custom = paperSize.getSelectedItem() instanceof PaperSizeChoice
-				&& ((PaperSizeChoice) paperSize.getSelectedItem()).custom;
+		boolean custom = paperSize.getSelectedItem() instanceof PaperSizeChoice selected && selected.custom;
 		customWidthMm.setEnabled(custom);
 		customHeightMm.setEnabled(custom);
 	}
@@ -1229,52 +1244,60 @@ public class MainForm extends JFrame {
 		}
 
 		JLabel pageView = pageViews.get(pageIndex);
-		if (pageView.getIcon() != null || renderingPages.getOrDefault(pageIndex, -1) == renderVersion) {
+		int version = renderVersion.get();
+		if (pageView.getIcon() != null || renderingPages.getOrDefault(pageIndex, -1) == version) {
 			return;
 		}
 
-		int version = renderVersion;
 		double scale = getDisplayScale();
 		double zoom = zoomFactor;
 		PDFRenderer currentRenderer = viewedRenderer;
 		renderingPages.put(pageIndex, version);
 		pageView.setText("Loading page " + (pageIndex + 1) + "...");
-		renderExecutor.execute(() -> {
-			BufferedImage image = null;
-			Exception failure = null;
-			try {
-				if (!disposed && version == renderVersion) {
-					image = currentRenderer.renderImageWithDPI(pageIndex, (float) (100 * scale * zoom));
-				}
-			} catch (Exception e) {
-				failure = e;
+		renderExecutor.execute(() -> renderPage(pageIndex, version, scale, zoom, currentRenderer));
+	}
+
+	private void renderPage(int pageIndex, int version, double scale, double zoom,
+			PDFRenderer currentRenderer) {
+		BufferedImage image = null;
+		Exception failure = null;
+		try {
+			if (!disposed && version == renderVersion.get()) {
+				image = currentRenderer.renderImageWithDPI(pageIndex, (float) (100 * scale * zoom));
 			}
+		} catch (Exception e) {
+			failure = e;
+		}
 
-			BufferedImage renderedImage = image;
-			Exception renderFailure = failure;
-			SwingUtilities.invokeLater(() -> {
-				if (renderingPages.getOrDefault(pageIndex, -1) == version) {
-					renderingPages.remove(pageIndex);
-				}
-				if (disposed || viewedDocument == null || version != renderVersion) {
-					return;
-				}
+		BufferedImage renderedImage = image;
+		Exception renderFailure = failure;
+		SwingUtilities.invokeLater(() -> applyRenderedPage(pageIndex, version, scale,
+				renderedImage, renderFailure));
+	}
 
-				if (renderFailure != null) {
-					log.log(Level.SEVERE, renderFailure.getMessage(), renderFailure);
-					pageView.setText("Unable to render page " + (pageIndex + 1));
-					showError(renderFailure.getMessage());
-					return;
-				}
+	private void applyRenderedPage(int pageIndex, int version, double scale,
+			BufferedImage renderedImage, Exception renderFailure) {
+		if (renderingPages.getOrDefault(pageIndex, -1) == version) {
+			renderingPages.remove(pageIndex);
+		}
+		if (disposed || viewedDocument == null || version != renderVersion.get()) {
+			return;
+		}
 
-				pageView.setText(null);
-				pageView.setIcon(new HiDpiImageIcon(renderedImage, scale));
-				pagesView.revalidate();
-				pagesView.repaint();
-				updatePageControls();
-				fitPageToViewportWhenReady();
-			});
-		});
+		JLabel pageView = pageViews.get(pageIndex);
+		if (renderFailure != null) {
+			log.log(Level.SEVERE, renderFailure.getMessage(), renderFailure);
+			pageView.setText("Unable to render page " + (pageIndex + 1));
+			showError(renderFailure.getMessage());
+			return;
+		}
+
+		pageView.setText(null);
+		pageView.setIcon(new HiDpiImageIcon(renderedImage, scale));
+		pagesView.revalidate();
+		pagesView.repaint();
+		updatePageControls();
+		fitPageToViewportWhenReady();
 	}
 
 	private void requestVisiblePages() {
@@ -1403,7 +1426,7 @@ public class MainForm extends JFrame {
 	}
 
 	private void setZoomFactor(double zoomFactor) {
-		double updatedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoomFactor));
+		double updatedZoom = Math.clamp(zoomFactor, MIN_ZOOM, MAX_ZOOM);
 		if (this.zoomFactor == updatedZoom) {
 			return;
 		}
