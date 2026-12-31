@@ -242,7 +242,7 @@ public final class PdfImposer {
 					}
 					if (settings.isCollationMarks()) {
 						drawCollationMarks(contentStream, settings, layoutArea, pagesPerSide,
-								sectionsPerFolio, sheetWidth, sheetHeight,
+								sectionsPerFolio, paperSheet % sheetsPerFolio, sheetWidth, sheetHeight,
 								paperSheet / sheetsPerFolio, folioCount);
 					}
 				}
@@ -283,18 +283,15 @@ public final class PdfImposer {
 				? Math.min(60, 8 * Math.max(0, folioCount - 1)) : 0;
 		double markBand = settings.isRegistrationMarks() || settings.isCollationMarks() ? 24 : 0;
 		boolean atBottom = collationBarsAtBottom(settings);
-		boolean horizontalDivisions = pagesPerSide == 4;
-		boolean atRight = collationMarksAtRight(settings);
-		double left = settings.getMarginLeft() + markBand
-				+ (horizontalDivisions && !atRight ? collationExtra : 0);
-		double right = settings.getMarginRight() + markBand
-				+ (horizontalDivisions && atRight ? collationExtra : 0);
 		// 8-up has sections in both rows, so both top and bottom bands step with folios.
 		boolean bothVerticalBands = pagesPerSide == 8;
+		boolean sideBands = pagesPerSide == 4;
+		double left = settings.getMarginLeft() + markBand + (sideBands ? collationExtra : 0);
+		double right = settings.getMarginRight() + markBand + (sideBands ? collationExtra : 0);
 		double bottom = settings.getMarginBottom() + markBand
-				+ (bothVerticalBands || atBottom ? collationExtra : 0);
+				+ (bothVerticalBands || (!sideBands && atBottom) ? collationExtra : 0);
 		double top = settings.getMarginTop() + markBand
-				+ (bothVerticalBands || !atBottom ? collationExtra : 0);
+				+ (bothVerticalBands || (!sideBands && !atBottom) ? collationExtra : 0);
 		if (settings.isGripperEnabled()) {
 			switch (settings.getGripperEdge()) {
 				case TOP:
@@ -426,10 +423,9 @@ public final class PdfImposer {
 	}
 
 	private static void drawCollationMarks(PDPageContentStream contentStream, ImpositionSettings settings,
-			Rectangle2D.Double layoutArea, int pagesPerSide, int sectionsPerFolio,
+			Rectangle2D.Double layoutArea, int pagesPerSide, int sectionsPerFolio, int sheetInFolio,
 			double sheetWidth, double sheetHeight, int folioIndex, int folioCount) throws IOException {
-		// Place a bar in each creep-opened division line: vertical gaps between columns, plus
-		// the horizontal gap between rows for 4-up. Creep shifts the facing page edges outward,
+		// Place a bar in each creep-opened division line. Creep shifts facing page edges outward,
 		// so offset each division by the creep of the adjacent section. All sheets of a folio
 		// share the same mark; successive folios step along the margin to form a staircase.
 		int[] grid = ImpositionLayout.getStandardGrid(pagesPerSide);
@@ -463,23 +459,32 @@ public final class PdfImposer {
 							stairY, barWidth, barHeight, sheetWidth, sheetHeight);
 				}
 			}
+		} else if (pagesPerSide == 4) {
+			// 4-up: two sections, one on the left column and one on the right column. Each section
+			// is a vertical pair (top/bottom) whose fold opens at the horizontal middle.
+			int sectionsPerSheet = pagesPerSide / PAGES_PER_SECTION;
+			for (int column = 0; column < grid[0]; column++) {
+				int sectionInFolio = sheetInFolio * sectionsPerSheet + column;
+				if (sectionInFolio >= sectionsPerFolio) {
+					continue;
+				}
+				double creep = settings.isCreepCompensation()
+						? settings.getCreepPerSheet() * (sectionsPerFolio - 1 - sectionInFolio)
+						: 0;
+				double divisionY = sheetHeight - layoutArea.y - cellHeight + creep;
+				double y = Math.max(2, Math.min(sheetHeight - barHeight - 2, divisionY - barHeight / 2));
+				double centerX = column == 0
+						? layoutArea.x - 10 - folioIndex * step
+						: layoutArea.x + layoutArea.width + 10 + folioIndex * step;
+				double x = Math.max(2, Math.min(sheetWidth - barWidth - 2, centerX - barWidth / 2));
+				contentStream.addRect((float) x, (float) y, (float) barWidth, (float) barHeight);
+				contentStream.fill();
+			}
 		} else {
 			double stairY = atBottom ? bottomStairY : topStairY;
 			for (int column = 1; column < grid[0]; column++) {
 				drawCollationBar(contentStream, layoutArea.x + column * cellWidth + folioCreep,
 						stairY, barWidth, barHeight, sheetWidth, sheetHeight);
-			}
-			// 4-up also opens a horizontal creep gap between the top and bottom rows. Its mark
-			// steps along the free side margin, away from a left gripper when present.
-			if (pagesPerSide == 4) {
-				double divisionY = sheetHeight - layoutArea.y - cellHeight + folioCreep;
-				double y = Math.max(2, Math.min(sheetHeight - barHeight - 2, divisionY - barHeight / 2));
-				double centerX = collationMarksAtRight(settings)
-						? layoutArea.x + layoutArea.width + 10 + folioIndex * step
-						: layoutArea.x - 10 - folioIndex * step;
-				double x = Math.max(2, Math.min(sheetWidth - barWidth - 2, centerX - barWidth / 2));
-				contentStream.addRect((float) x, (float) y, (float) barWidth, (float) barHeight);
-				contentStream.fill();
 			}
 		}
 	}

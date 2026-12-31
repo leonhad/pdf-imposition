@@ -701,7 +701,7 @@ public class PdfImposerTest {
 	}
 
 	@Test
-	public void collationMarksUseVerticalAndHorizontalCreepDivisionsInFourUp() throws Exception {
+	public void collationMarksUseHorizontalCreepDivisionsForFourUpColumns() throws Exception {
 		try (PDDocument sourceDocument = new PDDocument()) {
 			for (int page = 0; page < 16; page++) {
 				addColorPage(sourceDocument, Color.RED, false);
@@ -716,11 +716,15 @@ public class PdfImposerTest {
 
 			try (PDDocument imposed = PdfImposer.createImposedDocument(sourceDocument, settings)) {
 				BufferedImage front = new PDFRenderer(imposed).renderImage(0);
-				double[] vertical = blackBarCenter(front, 0, 24);
-				assertEquals(402, vertical[0], 1.5);
-				double[] horizontal = blackBarCenter(front, 0, 24, 280, 320);
-				assertEquals(14, horizontal[0], 1.5);
-				assertEquals(299, horizontal[1], 1.5);
+				// 4-up: left and right columns are separate sections, each opening at the
+				// horizontal middle. Marks sit on the outer side margins at each column's
+				// creep-shifted horizontal division.
+				double[] left = blackBarCenter(front, 0, 40, 280, 340);
+				assertEquals(14, left[0], 1.5);
+				assertEquals(300, left[1], 1.5);
+				double[] right = blackBarCenter(front, front.getWidth() - 40, front.getWidth(), 280, 340);
+				assertEquals(778, right[0], 1.5);
+				assertEquals(302, right[1], 1.5);
 			}
 		}
 	}
@@ -789,7 +793,7 @@ public class PdfImposerTest {
 	}
 
 	@Test
-	public void collationMarksStepAcrossFoliosOnVerticalAndHorizontalDivisions() throws Exception {
+	public void collationMarksStepAcrossFoliosOnFourUpSideMargins() throws Exception {
 		try (PDDocument sourceDocument = new PDDocument()) {
 			for (int page = 0; page < 33; page++) {
 				addColorPage(sourceDocument, Color.RED, false);
@@ -808,15 +812,13 @@ public class PdfImposerTest {
 				for (int folio = 0; folio < 3; folio++) {
 					int page = folio == 2 ? 8 : folio * 4;
 					BufferedImage image = renderer.renderImage(page);
-					double[] vertical = blackBarCenter(image, 0, 40);
-					assertEquals("vertical division x in folio " + folio, 410, vertical[0], 1.5);
-					assertEquals("vertical staircase y in folio " + folio,
-							34 - folio * 8, vertical[1], 1.5);
-					double[] horizontal = blackBarCenter(image, 0, 40, 275, 305);
-					assertEquals("horizontal staircase x in folio " + folio,
-							30 - folio * 8, horizontal[0], 1.5);
-					assertEquals("horizontal division y in folio " + folio,
-							292, horizontal[1], 1.5);
+					double[] left = blackBarCenter(image, 0, 45, 280, 340);
+					assertEquals("left staircase x in folio " + folio, 30 - folio * 8, left[0], 1.5);
+					assertEquals("left division y in folio " + folio, 300, left[1], 1.5);
+					double[] right = blackBarCenter(image, image.getWidth() - 45, image.getWidth(), 280, 340);
+					assertEquals("right staircase x in folio " + folio,
+							(double) image.getWidth() - 30 + folio * 8, right[0], 1.5);
+					assertEquals("right division y in folio " + folio, 302, right[1], 1.5);
 				}
 			}
 		}
