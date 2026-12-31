@@ -128,7 +128,8 @@ public final class PdfImposer {
 								continue;
 							}
 							int kind = side == 0 ? kindFront[slot] : kindBack[slot];
-							paddedPageIndex = ImpositionLayout.getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, 0, kind);
+							paddedPageIndex = ImpositionLayout.getNestedPageIndexByKind(folioStart, pagesPerFolio,
+									nestLevel, kind);
 							rotate180 = row == 0; // top row rotated 180°
 						} else {
 							int sectionOnSheet = ImpositionLayout.getSectionIndex(pagesPerSide, grid[0], grid[1], slot);

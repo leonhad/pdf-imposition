@@ -703,12 +703,12 @@ public class MainForm extends JFrame {
 					false, PRINT_RASTER_DPI, true);
 			printerJob.setPageable(pageable);
 			boolean[] approved = {false};
-			Throwable[] dialogFailure = {null};
+			Exception[] dialogFailure = {null};
 			try {
 				SwingUtilities.invokeAndWait(() -> {
 					try {
 						approved[0] = printerJob.printDialog();
-					} catch (Throwable e) {
+					} catch (RuntimeException e) {
 						dialogFailure[0] = e;
 					}
 				});
@@ -716,7 +716,8 @@ public class MainForm extends JFrame {
 				Thread.currentThread().interrupt();
 				dialogFailure[0] = e;
 			} catch (InvocationTargetException e) {
-				dialogFailure[0] = e.getCause();
+				Throwable cause = e.getCause();
+				dialogFailure[0] = cause instanceof Exception ? (Exception) cause : e;
 			}
 			if (dialogFailure[0] != null) {
 				throw dialogFailure[0];
@@ -730,7 +731,7 @@ public class MainForm extends JFrame {
 			SwingUtilities.invokeLater(() -> showPrintProgressDialog(pageCount));
 			printerJob.setPageable(createPrintProgressPageable(pageable, pageCount));
 			printerJob.print();
-		} catch (Throwable e) {
+		} catch (Exception e) {
 			if (!(e instanceof PrinterAbortException) && !cancelPrintRequested.get()) {
 				failure = e;
 			}

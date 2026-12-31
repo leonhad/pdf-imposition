@@ -18,7 +18,8 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URI;
-import java.net.URISyntaxException;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -30,6 +31,7 @@ import javax.swing.JPanel;
 import com.github.leonhad.pdfimposition.utils.Constants;
 
 public class AboutForm extends JDialog {
+	private static final Logger LOG = Logger.getLogger(AboutForm.class.getName());
 
 	public AboutForm(Frame owner) {
 		super(owner);
@@ -64,9 +66,9 @@ public class AboutForm extends JDialog {
 			@Override
 			public void mouseClicked(MouseEvent e) {
 				try {
-					Desktop.getDesktop().browse(new URI("https://github.com/leonhad/pdf-imposition"));
-				} catch (IOException | URISyntaxException e1) {
-					// Not used.
+					Desktop.getDesktop().browse(URI.create("https://github.com/leonhad/pdf-imposition"));
+				} catch (IOException | UnsupportedOperationException e1) {
+					LOG.log(Level.WARNING, "Unable to open the project page", e1);
 				}
 			}
 		});

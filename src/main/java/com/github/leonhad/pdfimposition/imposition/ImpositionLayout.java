@@ -44,17 +44,12 @@ public final class ImpositionLayout {
 		// kind: 0=low1, 1=low2, 2=high1, 3=high2
 		int[] kindFront = {0, 3, 2, 1, 1, 2, 3, 0};
 		int[] kindBack = {1, 2, 3, 0, 0, 3, 2, 1};
-		boolean[] frontUseBackSide = {false, false, true, true, true, true, false, false};
-		boolean[] backUseBackSide = {true, true, false, false, false, false, true, true};
 		int nestLevel = sheetInFolio * 4 + nestBySlot[slot];
 		int kind = side == 0 ? kindFront[slot] : kindBack[slot];
-		boolean useBackSidePage = side == 0 ? frontUseBackSide[slot] : backUseBackSide[slot];
-		int pageSide = useBackSidePage ? 1 : 0;
-		return getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, pageSide, kind);
+		return getNestedPageIndexByKind(folioStart, pagesPerFolio, nestLevel, kind);
 	}
 
-	public static int getNestedPageIndexByKind(int folioStart, int pagesPerFolio, int nestLevel,
-			int side, int kind) {
+	public static int getNestedPageIndexByKind(int folioStart, int pagesPerFolio, int nestLevel, int kind) {
 		int low1 = folioStart + 2 * nestLevel;
 		int low2 = folioStart + 2 * nestLevel + 1;
 		int high1 = folioStart + pagesPerFolio - 2 - 2 * nestLevel;
