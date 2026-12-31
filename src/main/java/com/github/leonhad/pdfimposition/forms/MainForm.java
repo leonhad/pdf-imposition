@@ -106,13 +106,18 @@ public class MainForm extends JFrame {
 	private final JButton zoomInButton = new JButton();
 	private final JButton zoom100Button = new JButton();
 	private final JButton fitPageButton = new JButton();
+	private final JButton fitWidthButton = new JButton();
 	private final JButton saveImposedButton = new JButton();
 	private final JButton printImposedButton = new JButton();
 	private final JToggleButton previewImposedButton = new JToggleButton();
 	private final JMenuItem saveMenuItem = new JMenuItem("Save");
 	private final JMenuItem printMenuItem = new JMenuItem("Print");
 	private final JMenuItem printImposedMenuItem = new JMenuItem("Print imposed version");
+	private final JMenuItem zoomInMenuItem = new JMenuItem("Zoom in");
+	private final JMenuItem zoomOutMenuItem = new JMenuItem("Zoom out");
 	private final JMenuItem zoom100MenuItem = new JMenuItem("100% zoom");
+	private final JMenuItem fitPageMenuItem = new JMenuItem("Fit page");
+	private final JMenuItem fitWidthMenuItem = new JMenuItem("Fit width");
 	private final JCheckBoxMenuItem previewImposedMenuItem = new JCheckBoxMenuItem("Preview imposed file");
 	private final JComboBox<PaperSizeChoice> paperSize = new JComboBox<>(PaperSizeChoice.choices());
 	private final JSpinner customWidthMm = new JSpinner(new SpinnerNumberModel(defaultPaperWidthMm(), 50.0, 2000.0, 1.0));
@@ -198,6 +203,7 @@ public class MainForm extends JFrame {
 		zoomInButton.setEnabled(false);
 		zoom100Button.setEnabled(false);
 		fitPageButton.setEnabled(false);
+		fitWidthButton.setEnabled(false);
 		saveImposedButton.setEnabled(false);
 		printImposedButton.setEnabled(false);
 		previewImposedButton.setEnabled(false);
@@ -215,10 +221,13 @@ public class MainForm extends JFrame {
 		zoom100Button.setToolTipText("100% zoom");
 		configureButtonIcon(fitPageButton, createFitPageIcon());
 		fitPageButton.setToolTipText("Fit page");
+		configureButtonIcon(fitWidthButton, createFitWidthIcon());
+		fitWidthButton.setToolTipText("Fit width");
 		zoomOutButton.addActionListener(event -> setZoomFactor(zoomFactor - 0.25));
 		zoomInButton.addActionListener(event -> setZoomFactor(zoomFactor + 0.25));
 		zoom100Button.addActionListener(event -> setZoomFactor(1.0));
 		fitPageButton.addActionListener(event -> fitPageToViewport());
+		fitWidthButton.addActionListener(event -> fitWidthToViewport());
 		saveImposedButton.addActionListener(event -> chooseImposedOutput());
 		printImposedButton.addActionListener(event -> printImposedPdf());
 		previewImposedButton.addActionListener(event -> toggleImposedPreview());
@@ -278,6 +287,7 @@ public class MainForm extends JFrame {
 		toolBar.add(zoom100Button);
 		toolBar.addSeparator();
 		toolBar.add(fitPageButton);
+		toolBar.add(fitWidthButton);
 		return toolBar;
 	}
 
@@ -301,11 +311,25 @@ public class MainForm extends JFrame {
 		fileMenu.add(exitMenuItem);
 
 		JMenu viewMenu = new JMenu("View");
+		zoomInMenuItem.setEnabled(false);
+		zoomInMenuItem.addActionListener(event -> setZoomFactor(zoomFactor + 0.25));
+		zoomOutMenuItem.setEnabled(false);
+		zoomOutMenuItem.addActionListener(event -> setZoomFactor(zoomFactor - 0.25));
 		zoom100MenuItem.setEnabled(false);
 		zoom100MenuItem.addActionListener(event -> setZoomFactor(1.0));
+		fitPageMenuItem.setEnabled(false);
+		fitPageMenuItem.addActionListener(event -> fitPageToViewport());
+		fitWidthMenuItem.setEnabled(false);
+		fitWidthMenuItem.addActionListener(event -> fitWidthToViewport());
 		previewImposedMenuItem.setEnabled(false);
 		previewImposedMenuItem.addActionListener(event -> toggleImposedPreview());
+		viewMenu.add(zoomInMenuItem);
+		viewMenu.add(zoomOutMenuItem);
 		viewMenu.add(zoom100MenuItem);
+		viewMenu.addSeparator();
+		viewMenu.add(fitPageMenuItem);
+		viewMenu.add(fitWidthMenuItem);
+		viewMenu.addSeparator();
 		viewMenu.add(previewImposedMenuItem);
 
 		JMenuBar menuBar = new JMenuBar();
@@ -917,6 +941,23 @@ public class MainForm extends JFrame {
 		return new HiDpiImageIcon(image, 2.0);
 	}
 
+	private static ImageIcon createFitWidthIcon() {
+		BufferedImage image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D g = image.createGraphics();
+		g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+		g.setColor(new Color(60, 60, 60));
+		g.setStroke(new java.awt.BasicStroke(4f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
+		g.drawRoundRect(14, 16, 36, 32, 4, 4);
+		g.drawLine(4, 32, 12, 32);
+		g.drawLine(10, 26, 4, 32);
+		g.drawLine(4, 32, 10, 38);
+		g.drawLine(52, 32, 60, 32);
+		g.drawLine(54, 26, 60, 32);
+		g.drawLine(60, 32, 54, 38);
+		g.dispose();
+		return new HiDpiImageIcon(image, 2.0);
+	}
+
 	private static ImageIcon createPrintIcon() {
 		BufferedImage image = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
 		Graphics2D g = image.createGraphics();
@@ -966,7 +1007,7 @@ public class MainForm extends JFrame {
 		g.setFont(g.getFont().deriveFont(Font.BOLD, 18f));
 		FontMetrics metrics = g.getFontMetrics();
 		String label = "1:1";
-		g.drawString(label, 26 - metrics.stringWidth(label) / 2, 32 + (metrics.getAscent() - metrics.getDescent()) / 2);
+		g.drawString(label, 26 - metrics.stringWidth(label) / 2, 26 + (metrics.getAscent() - metrics.getDescent()) / 2);
 		g.dispose();
 		return new HiDpiImageIcon(image, 2.0);
 	}
@@ -1148,7 +1189,11 @@ public class MainForm extends JFrame {
 			zoomOutButton.setEnabled(false);
 			zoomInButton.setEnabled(false);
 			zoom100Button.setEnabled(false);
+			zoomInMenuItem.setEnabled(false);
+			zoomOutMenuItem.setEnabled(false);
 			zoom100MenuItem.setEnabled(false);
+			fitPageMenuItem.setEnabled(false);
+			fitWidthMenuItem.setEnabled(false);
 			fitPageButton.setEnabled(false);
 			saveImposedButton.setEnabled(false);
 			saveMenuItem.setEnabled(false);
@@ -1173,8 +1218,13 @@ public class MainForm extends JFrame {
 		zoomOutButton.setEnabled(zoomFactor > MIN_ZOOM);
 		zoomInButton.setEnabled(zoomFactor < MAX_ZOOM);
 		zoom100Button.setEnabled(zoomFactor != 1.0);
-		zoom100MenuItem.setEnabled(true);
 		fitPageButton.setEnabled(!pageViews.isEmpty());
+		fitWidthButton.setEnabled(!pageViews.isEmpty());
+		zoomOutMenuItem.setEnabled(zoomOutButton.isEnabled());
+		zoomInMenuItem.setEnabled(zoomInButton.isEnabled());
+		zoom100MenuItem.setEnabled(zoom100Button.isEnabled());
+		fitPageMenuItem.setEnabled(fitPageButton.isEnabled());
+		fitWidthMenuItem.setEnabled(fitWidthButton.isEnabled());
 		boolean canSave = hasSource && !savingImposed;
 		saveImposedButton.setEnabled(canSave);
 		saveMenuItem.setEnabled(canSave);
@@ -1233,6 +1283,23 @@ public class MainForm extends JFrame {
 		double widthScale = (double) availableWidth / pageView.getIcon().getIconWidth();
 		double heightScale = (double) availableHeight / pageView.getIcon().getIconHeight();
 		setZoomFactor(zoomFactor * Math.min(widthScale, heightScale));
+	}
+
+	private void fitWidthToViewport() {
+		if (currentPage >= pageViews.size() || pageViews.get(currentPage).getIcon() == null) {
+			return;
+		}
+
+		JLabel pageView = pageViews.get(currentPage);
+		Insets insets = pageView.getInsets();
+		int availableWidth = pageScrollPane.getViewport().getExtentSize().width
+				- insets.left - insets.right;
+		if (availableWidth <= 0) {
+			return;
+		}
+
+		double widthScale = (double) availableWidth / pageView.getIcon().getIconWidth();
+		setZoomFactor(zoomFactor * widthScale);
 	}
 
 	private void fitPageToViewportWhenReady() {
