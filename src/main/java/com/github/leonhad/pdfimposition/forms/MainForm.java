@@ -73,6 +73,7 @@ import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JToolBar;
 import javax.swing.KeyStroke;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingConstants;
@@ -99,6 +100,7 @@ public class MainForm extends JFrame {
 	private static final String BASE_TITLE = "PDF Imposition";
 	private static final double MIN_ZOOM = 0.25;
 	private static final double MAX_ZOOM = 4.0;
+
 	// Rasterize imposed sheets when printing. Vector printing of many clipped/rotated
 	// pages records a very large GDI/EMF spool on Windows (gigabytes for small PDFs).
 	private static final float PRINT_RASTER_DPI = 300f;
@@ -108,7 +110,7 @@ public class MainForm extends JFrame {
 	private final List<JLabel> pageViews = new ArrayList<>();
 	private final Map<Integer, Integer> renderingPages = new HashMap<>();
 
-	private final ExecutorService renderExecutor = Executors.newSingleThreadExecutor(runnable -> {
+	private final transient ExecutorService renderExecutor = Executors.newSingleThreadExecutor(runnable -> {
 		Thread thread = new Thread(runnable, "pdf-page-renderer");
 		thread.setDaemon(true);
 		return thread;
@@ -228,7 +230,7 @@ public class MainForm extends JFrame {
 		JPanel navigation = new JPanel(new FlowLayout());
 		previousButton.addActionListener(event -> showPage(currentPage - 1, true));
 		nextButton.addActionListener(event -> showPage(currentPage + 1, true));
-		pageNumberField.setHorizontalAlignment(JTextField.CENTER);
+		pageNumberField.setHorizontalAlignment(SwingConstants.CENTER);
 		pageNumberField.setEnabled(false);
 		pageNumberField.addActionListener(event -> showPageFromField());
 		previousButton.setEnabled(false);
@@ -282,8 +284,8 @@ public class MainForm extends JFrame {
 		optionsWrapper.add(optionsPanel, BorderLayout.NORTH);
 		JScrollPane optionsScrollPane = new JScrollPane(optionsWrapper);
 		optionsScrollPane.setBorder(BorderFactory.createEmptyBorder());
-		optionsScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		optionsScrollPane.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_NEVER);
+		optionsScrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+		optionsScrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER);
 		Dimension optionsPreferred = optionsPanel.getPreferredSize();
 		Insets insets = optionsScrollPane.getInsets();
 		Dimension optionsSize = new Dimension(optionsPreferred.width + insets.left + insets.right,
