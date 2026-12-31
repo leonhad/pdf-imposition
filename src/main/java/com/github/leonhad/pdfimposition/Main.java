@@ -8,6 +8,7 @@ import javax.swing.UIManager;
 import javax.swing.UnsupportedLookAndFeelException;
 
 import com.github.leonhad.pdfimposition.forms.MainForm;
+import com.github.leonhad.pdfimposition.theme.WinUiLaf;
 
 public class Main {
 	public static void main(String[] args) {
@@ -20,8 +21,8 @@ public class Main {
 		}
 
 		try {
-			UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-		} catch (ClassNotFoundException | InstantiationException | IllegalAccessException | UnsupportedLookAndFeelException ex) {
+			UIManager.setLookAndFeel(new WinUiLaf());
+		} catch (UnsupportedLookAndFeelException ex) {
 			JOptionPane.showMessageDialog(null, ex.getMessage(), "Unexpected Error", JOptionPane.ERROR_MESSAGE);
 		}
 

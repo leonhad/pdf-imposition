@@ -139,6 +139,9 @@ public class MainFormWorkflowTest {
 				assertEquals("1", pageNumber.getText());
 				pageNumber.setText("2");
 				pageNumber.postActionEvent();
+			});
+			await(() -> field(form, "currentPage", Integer.class).intValue() == 1);
+			SwingUtilities.invokeAndWait(() -> {
 				assertEquals(1, field(form, "currentPage", Integer.class).intValue());
 				invoke(form, "showPage", new Class<?>[] {int.class, boolean.class}, -1, true);
 				invoke(form, "showPage", new Class<?>[] {int.class, boolean.class}, 100, true);
