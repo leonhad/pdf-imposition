@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Desktop;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
@@ -22,6 +23,7 @@ import java.awt.print.PageFormat;
 import java.awt.print.Pageable;
 import java.awt.print.Printable;
 import java.awt.print.PrinterAbortException;
+import java.awt.print.PrinterException;
 import java.awt.print.PrinterJob;
 import java.awt.event.MouseWheelEvent;
 import java.awt.event.KeyEvent;
@@ -81,6 +83,7 @@ import javax.swing.SwingConstants;
 import javax.swing.WindowConstants;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.imageio.ImageIO;
+import javax.print.PrintService;
 
 import lombok.extern.java.Log;
 
@@ -101,10 +104,6 @@ public class MainForm extends JFrame {
 	private static final String BASE_TITLE = "PDF Imposition";
 	private static final double MIN_ZOOM = 0.25;
 	private static final double MAX_ZOOM = 4.0;
-
-	// Rasterize imposed sheets when printing. Vector printing of many clipped/rotated
-	// pages records a very large GDI/EMF spool on Windows (gigabytes for small PDFs).
-	private static final float PRINT_RASTER_DPI = 300f;
 
 	private final JPanel pagesView = new JPanel();
 	private final JScrollPane pageScrollPane = new JScrollPane(pagesView);
@@ -179,6 +178,7 @@ public class MainForm extends JFrame {
 	private final AtomicInteger previewRequestVersion = new AtomicInteger();
 	private final AtomicBoolean cancelPrintRequested = new AtomicBoolean();
 	private final AtomicReference<PrinterJob> activePrintJob = new AtomicReference<>();
+	private final PrintSettings printSettings = new PrintSettings();
 
 	private transient Path sourcePath;
 	private transient PDDocument document;
@@ -340,6 +340,11 @@ public class MainForm extends JFrame {
 			// macOS puts About and Quit in the application menu, not in File/Help.
 			JMenu appMenu = new JMenu(getTitle());
 			appMenu.add(aboutMenuItem);
+			if (!registerMacPreferencesHandler()) {
+				JMenuItem settingsMenuItem = new JMenuItem("Preferences");
+				settingsMenuItem.addActionListener(event -> showPrintSettings());
+				appMenu.add(settingsMenuItem);
+			}
 			appMenu.addSeparator();
 			JMenuItem quitMenuItem = new JMenuItem("Quit " + getTitle());
 			setMenuShortcut(quitMenuItem, KeyEvent.VK_Q);
@@ -362,9 +367,13 @@ public class MainForm extends JFrame {
 		fileMenu.add(saveMenuItem);
 		fileMenu.add(printImposedMenuItem);
 		if (!macOs) {
+			fileMenu.addSeparator();
+			JMenuItem settingsMenuItem = new JMenuItem("Settings");
+			settingsMenuItem.addActionListener(event -> showPrintSettings());
+			fileMenu.add(settingsMenuItem);
+			fileMenu.addSeparator();
 			JMenuItem exitMenuItem = new JMenuItem("Exit");
 			exitMenuItem.addActionListener(event -> dispose());
-			fileMenu.addSeparator();
 			fileMenu.add(exitMenuItem);
 		}
 
@@ -408,6 +417,22 @@ public class MainForm extends JFrame {
 
 	private static boolean isMacOs() {
 		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+	}
+
+	private boolean registerMacPreferencesHandler() {
+		if (!Desktop.isDesktopSupported()) {
+			return false;
+		}
+		Desktop desktop = Desktop.getDesktop();
+		if (!desktop.isSupported(Desktop.Action.APP_PREFERENCES)) {
+			return false;
+		}
+		desktop.setPreferencesHandler(event -> showPrintSettings());
+		return true;
+	}
+
+	private void showPrintSettings() {
+		new PrintSettingsDialog(this, printSettings).setVisible(true);
 	}
 
 	private static void setMenuShortcut(JMenuItem item, int keyCode) {
@@ -706,8 +731,9 @@ public class MainForm extends JFrame {
 				return;
 			}
 			PrinterJob printerJob = PrinterJob.getPrinterJob();
+			configurePrinter(printerJob);
 			PDFPageable pageable = new PDFPageable(imposedDocument, Orientation.AUTO,
-					false, PRINT_RASTER_DPI, true);
+					false, printSettings.getDpi(), true);
 			printerJob.setPageable(pageable);
 			if (!showPrintDialog(printerJob) || cancelPrintRequested.get() || disposed) {
 				return;
@@ -728,6 +754,24 @@ public class MainForm extends JFrame {
 			Throwable printFailure = failure;
 			SwingUtilities.invokeLater(() -> finishImposedPrint(printFailure));
 		}
+	}
+
+	private void configurePrinter(PrinterJob printerJob) {
+		String selectedPrinterName = printSettings.getPrinterName();
+		if (selectedPrinterName == null) {
+			return;
+		}
+		for (PrintService printService : PrinterJob.lookupPrintServices()) {
+			if (selectedPrinterName.equals(printService.getName())) {
+				try {
+					printerJob.setPrintService(printService);
+				} catch (PrinterException e) {
+					log.log(Level.WARNING, "Unable to select printer " + selectedPrinterName, e);
+				}
+				return;
+			}
+		}
+		log.warning("Saved printer " + selectedPrinterName + " is unavailable; using the system default.");
 	}
 
 	static boolean showPrintDialog(PrinterJob printerJob) throws PrintDialogException {
