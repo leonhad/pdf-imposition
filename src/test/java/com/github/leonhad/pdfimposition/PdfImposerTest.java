@@ -14,6 +14,7 @@ import org.junit.Test;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import com.github.leonhad.pdfimposition.imposition.ImpositionLayout;
@@ -566,7 +567,7 @@ public class PdfImposerTest {
 				assertColorMatches(front, 12, front.getHeight() - 12, Color.WHITE);
 				assertColorMatches(front, front.getWidth() - 12, front.getHeight() - 12, Color.WHITE);
 				Color barPixel = new Color(front.getRGB(front.getWidth() / 2, front.getHeight() - 603));
-				assertTrue("Expected color bar in reserved top margin: " + barPixel, !barPixel.equals(Color.WHITE));
+				assertNotEquals("Expected color bar in reserved top margin: " + barPixel, Color.WHITE, barPixel);
 			}
 		}
 	}

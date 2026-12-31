@@ -103,8 +103,8 @@ public class AboutForm extends JDialog {
 		// On macOS Retina the scaling applies to the off-screen buffer, so the
 		// graphics configuration transform may still report 1.0.
 		Object macScale = Toolkit.getDefaultToolkit().getDesktopProperty("apple.awt.contentScaleFactor");
-		if (macScale instanceof Number) {
-			scale = Math.max(scale, ((Number) macScale).doubleValue());
+		if (macScale instanceof Number number) {
+			scale = Math.max(scale, number.doubleValue());
 		}
 		return scale;
 	}

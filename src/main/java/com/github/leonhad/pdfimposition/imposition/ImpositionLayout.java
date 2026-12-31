@@ -7,22 +7,16 @@ public final class ImpositionLayout {
 
 	public static int getFolioPageIndex(int folioStart, int pagesPerFolio, int pagesPerSide,
 			int sheetInFolio, int side, int slot) {
-		int[] grid = getStandardGrid(pagesPerSide);
-		return getFolioPageIndex(folioStart, pagesPerFolio, pagesPerSide,
-				sheetInFolio, side, slot, grid[0], grid[1]);
-	}
-
-	public static int getFolioPageIndex(int folioStart, int pagesPerFolio, int pagesPerSide,
-			int sheetInFolio, int side, int slot, int columns, int rows) {
 		if (pagesPerSide == 8) {
-			return getEightUpPageIndex(folioStart, pagesPerFolio, sheetInFolio, side, slot, columns, rows);
+			return getEightUpPageIndex(folioStart, pagesPerFolio, sheetInFolio, side, slot);
 		}
-		SectionPosition position = getSectionPosition(pagesPerSide, columns, rows, slot);
+		int[] grid = getStandardGrid(pagesPerSide);
+		int columns = grid[0];
+		SectionPosition position = getSectionPosition(pagesPerSide, columns, grid[1], slot);
 		int sectionCount = getSectionCount(pagesPerSide);
 		int nestLevel = sheetInFolio * sectionCount + position.sectionIndex;
 		int effectiveSide = side;
-		int column = slot % columns;
-		if (pagesPerSide == 4 && column == columns - 1) {
+		if (pagesPerSide == 4 && slot % columns == columns - 1) {
 			// 4-up: right column is swapped front/back for landscape sheet imposition.
 			effectiveSide = 1 - side;
 		}
@@ -36,8 +30,8 @@ public final class ImpositionLayout {
 	 * Top row is intended to be rotated 180 degrees when rendered.
 	 */
 	private static int getEightUpPageIndex(int folioStart, int pagesPerFolio, int sheetInFolio,
-			int side, int slot, int columns, int rows) {
-		if (columns != 4 || rows != 2 || slot < 0 || slot >= 8 || (side != 0 && side != 1)) {
+			int side, int slot) {
+		if (slot < 0 || slot >= 8 || (side != 0 && side != 1)) {
 			throw new IllegalArgumentException("8-up layout requires a 4x2 grid and a valid side and slot.");
 		}
 		int[] nestBySlot = {2, 2, 3, 3, 1, 1, 0, 0};

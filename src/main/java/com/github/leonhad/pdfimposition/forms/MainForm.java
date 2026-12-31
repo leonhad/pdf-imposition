@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 
@@ -170,23 +171,22 @@ public class MainForm extends JFrame {
 	private int currentPage;
 	private double zoomFactor = 1.0;
 	private boolean fitToPagePending;
-	private volatile int renderVersion;
+	private final AtomicInteger renderVersion = new AtomicInteger();
 	private volatile boolean disposed;
 	private boolean savingImposed;
 	private boolean printingImposed;
 	private boolean generatingPreview;
-	private volatile int previewRequestVersion;
+	private final AtomicInteger previewRequestVersion = new AtomicInteger();
 	private final AtomicBoolean cancelPrintRequested = new AtomicBoolean();
 	private final AtomicReference<PrinterJob> activePrintJob = new AtomicReference<>();
 
-	private PaperSizeChoice previousPaperSize;
-	private Path sourcePath;
-	private PDDocument document;
-	private PDFRenderer renderer;
-	private PDDocument previewDocument;
-	private PDFRenderer previewRenderer;
-	private PDDocument viewedDocument;
-	private PDFRenderer viewedRenderer;
+	private transient Path sourcePath;
+	private transient PDDocument document;
+	private transient PDFRenderer renderer;
+	private transient PDDocument previewDocument;
+	private transient PDFRenderer previewRenderer;
+	private transient PDDocument viewedDocument;
+	private transient PDFRenderer viewedRenderer;
 
 	public MainForm(String[] args) {
 		setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
@@ -450,7 +450,7 @@ public class MainForm extends JFrame {
 
 		PDDocument previousDocument = document;
 		PDDocument previousPreview = previewDocument;
-		previewRequestVersion++;
+		previewRequestVersion.incrementAndGet();
 		generatingPreview = false;
 		document = openedDocument;
 		renderer = new PDFRenderer(openedDocument);
@@ -477,14 +477,14 @@ public class MainForm extends JFrame {
 	}
 
 	private void displayViewedDocument(String tabTitle, boolean preserveView, int pageToKeep, double zoomToKeep) {
-		renderVersion++;
+		renderVersion.incrementAndGet();
 		renderingPages.clear();
 		int targetPage = 0;
 		double targetZoom = 1.0;
 		boolean fitToPage = true;
 		if (preserveView && viewedDocument != null && viewedDocument.getNumberOfPages() > 0) {
-			targetPage = Math.max(0, Math.min(pageToKeep, viewedDocument.getNumberOfPages() - 1));
-			targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoomToKeep));
+			targetPage = Math.clamp(pageToKeep, 0, viewedDocument.getNumberOfPages() - 1);
+			targetZoom = Math.clamp(zoomToKeep, MIN_ZOOM, MAX_ZOOM);
 			fitToPage = false;
 		}
 		currentPage = targetPage;
@@ -525,7 +525,7 @@ public class MainForm extends JFrame {
 		}
 		ImpositionSettings settings = createImpositionSettings();
 		PDDocument sourceDocument = document;
-		final int requestVersion = ++previewRequestVersion;
+		final int requestVersion = previewRequestVersion.incrementAndGet();
 		final int pageToKeep = currentPage;
 		final double zoomToKeep = zoomFactor;
 		generatingPreview = true;
@@ -548,7 +548,7 @@ public class MainForm extends JFrame {
 
 	private void showImposedPreview(PDDocument imposedDocument, Exception imposeFailure, int requestVersion,
 			boolean preserveView, int pageToKeep, double zoomToKeep) {
-		if (requestVersion != previewRequestVersion) {
+		if (requestVersion != previewRequestVersion.get()) {
 			closeImposedDocument(imposedDocument);
 			return;
 		}
@@ -582,7 +582,7 @@ public class MainForm extends JFrame {
 	}
 
 	private void closeImposedPreview() {
-		previewRequestVersion++;
+		previewRequestVersion.incrementAndGet();
 		generatingPreview = false;
 		PDDocument oldPreview = previewDocument;
 		previewDocument = null;
@@ -1296,7 +1296,7 @@ public class MainForm extends JFrame {
 	}
 
 	private void rerenderVisiblePages() {
-		renderVersion++;
+		renderVersion.incrementAndGet();
 		renderingPages.clear();
 		for (JLabel pageView : pageViews) {
 			pageView.setIcon(null);
@@ -1576,7 +1576,7 @@ public class MainForm extends JFrame {
 	public void dispose() {
 		if (!disposed) {
 			disposed = true;
-			renderVersion++;
+			renderVersion.incrementAndGet();
 			renderingPages.clear();
 			PDDocument documentToClose = document;
 			PDDocument previewToClose = previewDocument;
