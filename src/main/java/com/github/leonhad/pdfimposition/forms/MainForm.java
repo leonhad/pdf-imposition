@@ -3,32 +3,32 @@ package com.github.leonhad.pdfimposition.forms;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.Dimension;
 import java.awt.Desktop;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
-import java.awt.Taskbar;
 import java.awt.Graphics2D;
 import java.awt.GridBagConstraints;
-import java.awt.Image;
 import java.awt.GridBagLayout;
+import java.awt.Image;
 import java.awt.Insets;
 import java.awt.Point;
-import java.awt.RenderingHints;
 import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.Taskbar;
 import java.awt.Toolkit;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseWheelEvent;
+import java.awt.geom.AffineTransform;
+import java.awt.image.BufferedImage;
 import java.awt.print.PageFormat;
 import java.awt.print.Pageable;
 import java.awt.print.Printable;
 import java.awt.print.PrinterAbortException;
 import java.awt.print.PrinterException;
 import java.awt.print.PrinterJob;
-import java.awt.event.MouseWheelEvent;
-import java.awt.event.KeyEvent;
-import java.awt.geom.AffineTransform;
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -47,16 +48,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 
+import javax.imageio.ImageIO;
+import javax.print.PrintService;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
-import javax.swing.ButtonGroup;
 import javax.swing.BoxLayout;
-import javax.swing.JCheckBox;
-import javax.swing.JCheckBoxMenuItem;
+import javax.swing.ButtonGroup;
 import javax.swing.GrayFilter;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -78,12 +81,10 @@ import javax.swing.JToolBar;
 import javax.swing.KeyStroke;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.SpinnerNumberModel;
-import javax.swing.SwingUtilities;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.WindowConstants;
 import javax.swing.filechooser.FileNameExtensionFilter;
-import javax.imageio.ImageIO;
-import javax.print.PrintService;
 
 import lombok.extern.java.Log;
 
@@ -94,6 +95,7 @@ import org.apache.pdfbox.printing.Orientation;
 import org.apache.pdfbox.printing.PDFPageable;
 import org.apache.pdfbox.rendering.PDFRenderer;
 
+import com.github.leonhad.pdfimposition.exception.PrintDialogException;
 import com.github.leonhad.pdfimposition.imposition.ImpositionLayout;
 import com.github.leonhad.pdfimposition.imposition.ImpositionSettings;
 import com.github.leonhad.pdfimposition.imposition.PdfImposer;
@@ -178,7 +180,7 @@ public class MainForm extends JFrame {
 	private final AtomicInteger previewRequestVersion = new AtomicInteger();
 	private final AtomicBoolean cancelPrintRequested = new AtomicBoolean();
 	private final AtomicReference<PrinterJob> activePrintJob = new AtomicReference<>();
-	private final PrintSettings printSettings = new PrintSettings();
+	private final transient PrintSettings printSettings = new PrintSettings();
 
 	private transient Path sourcePath;
 	private transient PDDocument document;
@@ -572,7 +574,7 @@ public class MainForm extends JFrame {
 	}
 
 	private void showImposedPreview(PDDocument imposedDocument, Exception imposeFailure, int requestVersion,
-			boolean preserveView, int pageToKeep, double zoomToKeep) {
+									boolean preserveView, int pageToKeep, double zoomToKeep) {
 		if (requestVersion != previewRequestVersion.get()) {
 			closeImposedDocument(imposedDocument);
 			return;
@@ -621,8 +623,9 @@ public class MainForm extends JFrame {
 		previewRenderer = null;
 		viewedDocument = document;
 		viewedRenderer = renderer;
-		Path fileName = sourcePath == null ? null : sourcePath.getFileName();
-		displayViewedDocument(fileName == null ? sourcePath.toString() : fileName.toString(), false, 0, 1.0);
+		Path fileName = Optional.ofNullable(sourcePath).map(Path::getFileName).orElse(null);
+		displayViewedDocument(Optional.ofNullable(fileName).map(Path::toString).orElseGet(() -> Optional.ofNullable(sourcePath).map(Path::toString).orElse(null)),
+				false, 0, 1.0);
 		closeImposedDocument(oldPreview);
 	}
 
@@ -733,7 +736,7 @@ public class MainForm extends JFrame {
 			PrinterJob printerJob = PrinterJob.getPrinterJob();
 			configurePrinter(printerJob);
 			PDFPageable pageable = new PDFPageable(imposedDocument, Orientation.AUTO,
-					false, printSettings.getDpi(), true);
+					false, (float) printSettings.getDpi(), true);
 			printerJob.setPageable(pageable);
 			if (!showPrintDialog(printerJob) || cancelPrintRequested.get() || disposed) {
 				return;
@@ -798,16 +801,8 @@ public class MainForm extends JFrame {
 		return approved[0];
 	}
 
-	static final class PrintDialogException extends Exception {
-		private static final long serialVersionUID = 1L;
-
-		private PrintDialogException(Throwable cause) {
-			super(cause);
-		}
-	}
-
 	static Throwable closePrintDocument(PDDocument imposedDocument, Throwable failure,
-			boolean cancelled) {
+										boolean cancelled) {
 		if (imposedDocument == null) {
 			return failure;
 		}
@@ -1310,7 +1305,7 @@ public class MainForm extends JFrame {
 	}
 
 	private void renderPage(int pageIndex, int version, double scale, double zoom,
-			PDFRenderer currentRenderer) {
+							PDFRenderer currentRenderer) {
 		BufferedImage image = null;
 		Exception failure = null;
 		try {
@@ -1328,7 +1323,7 @@ public class MainForm extends JFrame {
 	}
 
 	private void applyRenderedPage(int pageIndex, int version, double scale,
-			BufferedImage renderedImage, Exception renderFailure) {
+								   BufferedImage renderedImage, Exception renderFailure) {
 		if (renderingPages.getOrDefault(pageIndex, -1) == version) {
 			renderingPages.remove(pageIndex);
 		}
@@ -1457,9 +1452,8 @@ public class MainForm extends JFrame {
 		saveMenuItem.setEnabled(canSave);
 		printImposedButton.setEnabled(hasSource && !printingImposed);
 		printImposedMenuItem.setEnabled(hasSource && !printingImposed);
-		boolean canPreview = hasSource;
-		previewImposedButton.setEnabled(canPreview);
-		previewImposedMenuItem.setEnabled(canPreview);
+		previewImposedButton.setEnabled(hasSource);
+		previewImposedMenuItem.setEnabled(hasSource);
 		boolean previewActive = previewDocument != null || generatingPreview;
 		previewImposedButton.setSelected(previewActive);
 		previewImposedMenuItem.setSelected(previewActive);
@@ -1674,7 +1668,7 @@ public class MainForm extends JFrame {
 	}
 
 	private static class FoldingOrderDiagram extends JPanel {
-		private int pageCount = 2;
+		private final int pageCount;
 
 		private FoldingOrderDiagram(int pageCount) {
 			this.pageCount = pageCount;
@@ -1691,21 +1685,18 @@ public class MainForm extends JFrame {
 			int gap = 6;
 			int sideWidth = (getWidth() - 8 - gap) / 2;
 			int sideHeight = getHeight() - 8;
-			drawSide(g, 4, 4, sideWidth, sideHeight, "Front",
-					ImpositionLayout.getOneSheetFrontPageOrder(pageCount));
-			drawSide(g, 4 + sideWidth + gap, 4, sideWidth, sideHeight, "Back",
-					ImpositionLayout.getOneSheetBackPageOrder(pageCount));
+			drawSide(g, 4, sideWidth, sideHeight, "Front", ImpositionLayout.getOneSheetFrontPageOrder(pageCount));
+			drawSide(g, 4 + sideWidth + gap, sideWidth, sideHeight, "Back", ImpositionLayout.getOneSheetBackPageOrder(pageCount));
 			g.dispose();
 		}
 
-		private void drawSide(Graphics2D g, int x, int y, int width, int height, String side, int[] pageOrder) {
+		private void drawSide(Graphics2D g, int x, int width, int height, String side, int[] pageOrder) {
 			g.setFont(getFont().deriveFont(Font.BOLD, 8f));
 			FontMetrics headingMetrics = g.getFontMetrics();
 			g.setColor(new Color(35, 65, 95));
-			g.drawString(side, x + (width - headingMetrics.stringWidth(side)) / 2,
-					y + headingMetrics.getAscent());
+			g.drawString(side, x + (width - headingMetrics.stringWidth(side)) / 2, 4 + headingMetrics.getAscent());
 
-			int gridY = y + headingMetrics.getHeight() + 1;
+			int gridY = 4 + headingMetrics.getHeight() + 1;
 			int gridHeight = height - headingMetrics.getHeight() - 2;
 			int columns = pageCount <= 4 ? 2 : 4;
 			int rows = pageCount / columns;
@@ -1805,14 +1796,11 @@ public class MainForm extends JFrame {
 
 		@Override
 		public synchronized void paintIcon(Component component, Graphics graphics, int x, int y) {
-			Graphics2D g2 = (Graphics2D) graphics.create();
+			var g2 = (Graphics2D) graphics.create();
 			try {
-				g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-						RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-				g2.setRenderingHint(RenderingHints.KEY_RENDERING,
-						RenderingHints.VALUE_RENDER_QUALITY);
-				g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
-						RenderingHints.VALUE_ANTIALIAS_ON);
+				g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+				g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+				g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 				g2.drawImage(getImage(), x, y, logicalWidth, logicalHeight, component);
 			} finally {
 				g2.dispose();

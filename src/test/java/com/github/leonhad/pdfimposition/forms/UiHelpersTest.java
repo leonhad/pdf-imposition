@@ -1,10 +1,18 @@
 package com.github.leonhad.pdfimposition.forms;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
 import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
+import java.awt.image.BufferedImage;
 import java.awt.print.PageFormat;
 import java.awt.print.PrinterJob;
-import java.awt.image.BufferedImage;
 import java.io.IOException;
 
 import javax.swing.SwingUtilities;
@@ -13,13 +21,7 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.junit.Assume;
 import org.junit.Test;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertSame;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import com.github.leonhad.pdfimposition.exception.PrintDialogException;
 
 public class UiHelpersTest {
 
@@ -79,7 +81,7 @@ public class UiHelpersTest {
 	}
 
 	@Test
-	public void showPrintDialogReturnsUserChoice() throws MainForm.PrintDialogException {
+	public void showPrintDialogReturnsUserChoice() throws PrintDialogException {
 		assertTrue(MainForm.showPrintDialog(new StubPrinterJob(true, null)));
 		assertFalse(MainForm.showPrintDialog(new StubPrinterJob(false, null)));
 	}
@@ -90,7 +92,7 @@ public class UiHelpersTest {
 		try {
 			MainForm.showPrintDialog(new StubPrinterJob(false, failure));
 			fail("Expected PrintDialogException");
-		} catch (MainForm.PrintDialogException expected) {
+		} catch (PrintDialogException expected) {
 			assertSame(failure, expected.getCause());
 		}
 	}
@@ -101,7 +103,7 @@ public class UiHelpersTest {
 		try {
 			MainForm.showPrintDialog(new StubPrinterJob(false, null));
 			fail("Expected PrintDialogException");
-		} catch (MainForm.PrintDialogException expected) {
+		} catch (PrintDialogException expected) {
 			assertTrue(expected.getCause() instanceof InterruptedException);
 		} finally {
 			Thread.interrupted();
@@ -114,7 +116,7 @@ public class UiHelpersTest {
 		try {
 			MainForm.showPrintDialog(new StubPrinterJob(false, null, failure));
 			fail("Expected PrintDialogException");
-		} catch (MainForm.PrintDialogException expected) {
+		} catch (PrintDialogException expected) {
 			assertTrue(expected.getCause() instanceof java.lang.reflect.InvocationTargetException);
 			assertSame(failure, expected.getCause().getCause());
 		}

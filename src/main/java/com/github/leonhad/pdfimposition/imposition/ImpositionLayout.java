@@ -6,7 +6,7 @@ import lombok.experimental.UtilityClass;
 public final class ImpositionLayout {
 
 	public static int getFolioPageIndex(int folioStart, int pagesPerFolio, int pagesPerSide,
-			int sheetInFolio, int side, int slot) {
+										int sheetInFolio, int side, int slot) {
 		if (pagesPerSide == 8) {
 			return getEightUpPageIndex(folioStart, pagesPerFolio, sheetInFolio, side, slot);
 		}
@@ -14,14 +14,14 @@ public final class ImpositionLayout {
 		int columns = grid[0];
 		SectionPosition position = getSectionPosition(pagesPerSide, columns, grid[1], slot);
 		int sectionCount = getSectionCount(pagesPerSide);
-		int nestLevel = sheetInFolio * sectionCount + position.sectionIndex;
+		int nestLevel = sheetInFolio * sectionCount + position.sectionIndex();
 		int effectiveSide = side;
 		if (pagesPerSide == 4 && slot % columns == columns - 1) {
 			// 4-up: right column is swapped front/back for landscape sheet imposition.
 			effectiveSide = 1 - side;
 		}
-		return getSectionPageIndex(folioStart, pagesPerFolio, pagesPerSide, position.sectionIndex,
-				nestLevel, effectiveSide, position.slotInSection);
+		return getSectionPageIndex(folioStart, pagesPerFolio, pagesPerSide, position.sectionIndex(),
+				nestLevel, effectiveSide, position.slotInSection());
 	}
 
 	/**
@@ -30,7 +30,7 @@ public final class ImpositionLayout {
 	 * Top row is intended to be rotated 180 degrees when rendered.
 	 */
 	private static int getEightUpPageIndex(int folioStart, int pagesPerFolio, int sheetInFolio,
-			int side, int slot) {
+										   int side, int slot) {
 		if (slot < 0 || slot >= 8 || (side != 0 && side != 1)) {
 			throw new IllegalArgumentException("8-up layout requires a 4x2 grid and a valid side and slot.");
 		}
@@ -48,38 +48,13 @@ public final class ImpositionLayout {
 		int low2 = folioStart + 2 * nestLevel + 1;
 		int high1 = folioStart + pagesPerFolio - 2 - 2 * nestLevel;
 		int high2 = folioStart + pagesPerFolio - 1 - 2 * nestLevel;
-		switch (kind) {
-			case 0:
-				return low1;
-			case 1:
-				return low2;
-			case 2:
-				return high1;
-			case 3:
-				return high2;
-			default:
-				throw new IllegalArgumentException("Unknown page kind.");
-		}
-	}
-
-	/**
-	 * Computes a source page index for a 4-page section slot within a nested saddle-stitch
-	 * folio/signature. The whole folio is imposed as one nested signature: nest level 0 is the
-	 * outermost sheet (contains first and last pages), and inner levels nest toward the fold.
-	 *
-	 * @param folioStart    zero-based index of the first page in the folio
-	 * @param pagesPerFolio total page capacity of the folio (must be a multiple of 4)
-	 * @param nestLevel     nesting level within the folio (0 = outermost)
-	 * @param side          0 for front, 1 for back
-	 * @param slotInSection slot within the 2-up spread (0 = left, 1 = right)
-	 */
-	public static int getSectionPageIndex(int folioStart, int pagesPerFolio, int slotsPerSide,
-			int nestLevel, int side, int slotInSection) {
-		if (slotsPerSide != 2 || slotInSection < 0 || slotInSection >= slotsPerSide
-				|| (side != 0 && side != 1)) {
-			throw new IllegalArgumentException("Each section must have two pages per side and a valid side and slot.");
-		}
-		return getNestedPageIndex(folioStart, pagesPerFolio, nestLevel, side, slotInSection);
+		return switch (kind) {
+			case 0 -> low1;
+			case 1 -> low2;
+			case 2 -> high1;
+			case 3 -> high2;
+			default -> throw new IllegalArgumentException("Unknown page kind.");
+		};
 	}
 
 	/**
@@ -96,7 +71,7 @@ public final class ImpositionLayout {
 	 * @param slotInSection slot within the 2-up section (0 = left, 1 = right)
 	 */
 	public static int getSectionPageIndex(int folioStart, int pagesPerFolio, int pagesPerSide,
-			int sectionIndex, int nestLevel, int side, int slotInSection) {
+										  int sectionIndex, int nestLevel, int side, int slotInSection) {
 		int sectionCount = getSectionCount(pagesPerSide);
 		if (sectionIndex < 0 || sectionIndex >= sectionCount) {
 			throw new IllegalArgumentException("The section index must belong to the selected page layout.");
@@ -113,7 +88,7 @@ public final class ImpositionLayout {
 	 * sheet (contains first and last pages), and inner levels nest toward the fold.
 	 */
 	public static int getNestedPageIndex(int folioStart, int pagesPerFolio, int nestLevel,
-			int side, int slotInSection) {
+										 int side, int slotInSection) {
 		if (slotInSection < 0 || slotInSection >= 2 || (side != 0 && side != 1)) {
 			throw new IllegalArgumentException("Each section must have two pages per side and a valid side and slot.");
 		}
@@ -128,24 +103,20 @@ public final class ImpositionLayout {
 	}
 
 	public static int getSectionCount(int pagesPerSide) {
-		switch (pagesPerSide) {
-			case 2:
-				return 1;
-			case 4:
-				return 2;
-			case 8:
-				return 4;
-			default:
-				throw new IllegalArgumentException("Pages per side must be 2, 4, or 8.");
-		}
+		return switch (pagesPerSide) {
+			case 2 -> 1;
+			case 4 -> 2;
+			case 8 -> 4;
+			default -> throw new IllegalArgumentException("Pages per side must be 2, 4, or 8.");
+		};
 	}
 
 	public static int getSectionIndex(int pagesPerSide, int columns, int rows, int slot) {
-		return getSectionPosition(pagesPerSide, columns, rows, slot).sectionIndex;
+		return getSectionPosition(pagesPerSide, columns, rows, slot).sectionIndex();
 	}
 
 	public static int getSectionSlot(int pagesPerSide, int columns, int rows, int slot) {
-		return getSectionPosition(pagesPerSide, columns, rows, slot).slotInSection;
+		return getSectionPosition(pagesPerSide, columns, rows, slot).slotInSection();
 	}
 
 	private static SectionPosition getSectionPosition(int pagesPerSide, int columns, int rows, int slot) {
@@ -197,16 +168,12 @@ public final class ImpositionLayout {
 	}
 
 	public static int[] getStandardGrid(int pagesPerSide) {
-		switch (pagesPerSide) {
-			case 2:
-				return new int[] {2, 1};
-			case 4:
-				return new int[] {2, 2};
-			case 8:
-				return new int[] {4, 2};
-			default:
-				throw new IllegalArgumentException("Pages per side must be 2, 4, or 8.");
-		}
+		return switch (pagesPerSide) {
+			case 2 -> new int[] {2, 1};
+			case 4 -> new int[] {2, 2};
+			case 8 -> new int[] {4, 2};
+			default -> throw new IllegalArgumentException("Pages per side must be 2, 4, or 8.");
+		};
 	}
 
 	public static int[] getOneSheetFrontPageOrder(int pagesPerSide) {
@@ -223,15 +190,5 @@ public final class ImpositionLayout {
 			pageOrder[slot] = getFolioPageIndex(0, pagesPerSide * 2, pagesPerSide, 0, side, slot) + 1;
 		}
 		return pageOrder;
-	}
-
-	private static final class SectionPosition {
-		private final int sectionIndex;
-		private final int slotInSection;
-
-		private SectionPosition(int sectionIndex, int slotInSection) {
-			this.sectionIndex = sectionIndex;
-			this.slotInSection = slotInSection;
-		}
 	}
 }

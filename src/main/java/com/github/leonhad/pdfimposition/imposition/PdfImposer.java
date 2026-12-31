@@ -156,12 +156,11 @@ public final class PdfImposer {
 		}
 		// Nest the whole folio as one saddle-stitch signature across sheets/sections,
 		// matching 2-up booklet ordering (sectionsPerFolio controls folio size).
-		int nestLevel = sectionInFolio;
 		boolean rightColumn = plan.pagesPerSide == 4 && column == plan.grid[0] - 1;
 		int sourceSide = rightColumn ? 1 - sheet.side() : sheet.side();
 		int paddedPageIndex = ImpositionLayout.getSectionPageIndex(sheet.folioStart(), plan.pagesPerFolio,
-				plan.pagesPerSide, sectionOnSheet, nestLevel, sourceSide, slotInSection);
-		return new SlotPlacement(paddedPageIndex, nestLevel, rightColumn);
+				plan.pagesPerSide, sectionOnSheet, sectionInFolio, sourceSide, slotInSection);
+		return new SlotPlacement(paddedPageIndex, sectionInFolio, rightColumn);
 	}
 
 	private static SlotPlacement eightUpPlacement(ImpositionPlan plan, SheetContext sheet,

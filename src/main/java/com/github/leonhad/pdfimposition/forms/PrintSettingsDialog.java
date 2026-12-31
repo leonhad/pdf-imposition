@@ -22,7 +22,7 @@ import javax.swing.JPanel;
 import javax.swing.WindowConstants;
 
 final class PrintSettingsDialog extends JDialog {
-	private final PrintSettings settings;
+	private final transient PrintSettings settings;
 	private final JComboBox<PrinterChoice> printerChoices;
 	private final JComboBox<Integer> dpiChoices;
 

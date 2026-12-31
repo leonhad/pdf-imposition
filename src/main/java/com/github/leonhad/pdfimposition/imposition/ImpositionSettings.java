@@ -2,6 +2,9 @@ package com.github.leonhad.pdfimposition.imposition;
 
 import java.util.Locale;
 
+import lombok.Getter;
+
+@Getter
 public final class ImpositionSettings {
 	public enum GripperEdge {
 		TOP,
@@ -48,10 +51,10 @@ public final class ImpositionSettings {
 		if (builder.folioSections < 1 || builder.folioSections > 32) {
 			throw new IllegalArgumentException("Folio sections must be between 1 and 32.");
 		}
-		if (!isNonNegativeFinite(builder.marginTop) || !isNonNegativeFinite(builder.marginRight)
-				|| !isNonNegativeFinite(builder.marginBottom) || !isNonNegativeFinite(builder.marginLeft)
-				|| !isNonNegativeFinite(builder.bleed) || !isNonNegativeFinite(builder.gripperWidth)
-				|| !isNonNegativeFinite(builder.creepPerSheet)) {
+		if (isNegativeFinite(builder.marginTop) || isNegativeFinite(builder.marginRight)
+				|| isNegativeFinite(builder.marginBottom) || isNegativeFinite(builder.marginLeft)
+				|| isNegativeFinite(builder.bleed) || isNegativeFinite(builder.gripperWidth)
+				|| isNegativeFinite(builder.creepPerSheet)) {
 			throw new IllegalArgumentException("Margins, bleed, gripper, and creep must be finite and non-negative.");
 		}
 		if (builder.gripperEdge == null) {
@@ -79,92 +82,12 @@ public final class ImpositionSettings {
 		creepPerSheet = builder.creepPerSheet;
 	}
 
-	private static boolean isNonNegativeFinite(double value) {
-		return Double.isFinite(value) && value >= 0;
+	private static boolean isNegativeFinite(double value) {
+		return !Double.isFinite(value) || value < 0;
 	}
 
 	public static Builder builder() {
 		return new Builder();
-	}
-
-	public double getSheetWidth() {
-		return sheetWidth;
-	}
-
-	public double getSheetHeight() {
-		return sheetHeight;
-	}
-
-	public int getPagesPerSheet() {
-		return pagesPerSheet;
-	}
-
-	public int getFolioSections() {
-		return folioSections;
-	}
-
-	public double getMarginTop() {
-		return marginTop;
-	}
-
-	public double getMarginRight() {
-		return marginRight;
-	}
-
-	public double getMarginBottom() {
-		return marginBottom;
-	}
-
-	public double getMarginLeft() {
-		return marginLeft;
-	}
-
-	public boolean isInvertedBack() {
-		return invertedBack;
-	}
-
-	public boolean isEqualFlyleaves() {
-		return equalFlyleaves;
-	}
-
-	public boolean isFoldingGuides() {
-		return foldingGuides;
-	}
-
-	public boolean isBleedEnabled() {
-		return bleedEnabled;
-	}
-
-	public double getBleed() {
-		return bleed;
-	}
-
-	public boolean isGripperEnabled() {
-		return gripperEnabled;
-	}
-
-	public double getGripperWidth() {
-		return gripperWidth;
-	}
-
-	public GripperEdge getGripperEdge() {
-		return gripperEdge;
-	}
-
-	public boolean isRegistrationMarks() {
-		return registrationMarks;
-	}
-
-	public boolean isCollationMarks() {
-		return collationMarks;
-	}
-
-	public boolean isCreepCompensation() {
-		return creepCompensation;
-	}
-
-	public double getCreepPerSheet() {
-		return creepPerSheet;
 	}
 
 	public static final class Builder {
