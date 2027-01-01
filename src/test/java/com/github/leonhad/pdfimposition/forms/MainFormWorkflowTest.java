@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JMenuItem;
 import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
@@ -37,6 +38,7 @@ import org.junit.Assume;
 import org.junit.Test;
 
 import com.github.leonhad.pdfimposition.imposition.ImpositionSettings;
+import com.github.leonhad.pdfimposition.project.ImpositionProjectFile;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -108,6 +110,82 @@ public class MainFormWorkflowTest {
 			assertEquals(8, createSettings(form).getPagesPerSheet());
 		} finally {
 			disposeForm(form);
+		}
+	}
+
+	@Test
+	public void savesAndOpensProjectWithRelativePdfAndRestoredOptions() throws Exception {
+		Assume.assumeFalse(GraphicsEnvironment.isHeadless());
+		Path source = createPdf(3);
+		Path projectPath = Path.of("target", "main-form-project-test-" + System.nanoTime() + ".ipp")
+				.toAbsolutePath();
+		MainForm form = createForm(new String[] {source.toString()});
+		MainForm reopened = null;
+		try {
+			SwingUtilities.invokeAndWait(() -> {
+				assertTrue(field(form, "saveProjectMenuItem", JMenuItem.class).isEnabled());
+				JComboBox<?> paperSize = field(form, "paperSize", JComboBox.class);
+				paperSize.setSelectedItem(findChoice(paperSize, "Custom"));
+				field(form, "customWidthMm", JSpinner.class).setValue(320.0);
+				field(form, "customHeightMm", JSpinner.class).setValue(450.0);
+				field(form, "pagesPerSheet4", javax.swing.JRadioButton.class).setSelected(true);
+				field(form, "folioSections", JSpinner.class).setValue(3);
+				field(form, "marginTopMm", JSpinner.class).setValue(5.0);
+				field(form, "marginRightMm", JSpinner.class).setValue(6.0);
+				field(form, "marginBottomMm", JSpinner.class).setValue(7.0);
+				field(form, "marginLeftMm", JSpinner.class).setValue(8.0);
+				((javax.swing.JComboBox<?>) field(form, "backOrientation", JComboBox.class)).setSelectedIndex(1);
+				((javax.swing.JCheckBox) field(form, "equalFlyleaves", javax.swing.JCheckBox.class)).setSelected(false);
+				((javax.swing.JCheckBox) field(form, "foldingGuides", javax.swing.JCheckBox.class)).setSelected(true);
+				((javax.swing.JCheckBox) field(form, "bleedEnabled", javax.swing.JCheckBox.class)).setSelected(true);
+				field(form, "bleedMm", JSpinner.class).setValue(4.0);
+				((javax.swing.JCheckBox) field(form, "gripperEnabled", javax.swing.JCheckBox.class)).setSelected(true);
+				((JComboBox<?>) field(form, "gripperEdge", JComboBox.class))
+						.setSelectedItem(ImpositionSettings.GripperEdge.TOP);
+				field(form, "gripperWidthMm", JSpinner.class).setValue(12.0);
+				((javax.swing.JCheckBox) field(form, "registrationMarks", javax.swing.JCheckBox.class)).setSelected(true);
+				((javax.swing.JCheckBox) field(form, "collationMarks", javax.swing.JCheckBox.class)).setSelected(true);
+				((javax.swing.JCheckBox) field(form, "creepEnabled", javax.swing.JCheckBox.class)).setSelected(true);
+				field(form, "creepPerSheetMm", JSpinner.class).setValue(0.2);
+				invoke(form, "saveProject", new Class<?>[] {Path.class}, projectPath);
+			});
+
+			ImpositionProjectFile.Project project = ImpositionProjectFile.read(projectPath);
+			assertEquals(source.getFileName().toString(), project.pdfPath());
+			disposeForm(form);
+
+			reopened = createForm(new String[0]);
+			MainForm projectForm = reopened;
+			SwingUtilities.invokeAndWait(() -> invoke(projectForm, "loadProject", new Class<?>[] {Path.class}, projectPath));
+			SwingUtilities.invokeAndWait(() -> {
+				assertEquals(source.toAbsolutePath().normalize(), field(projectForm, "sourcePath", Path.class));
+				ImpositionSettings settings = createSettings(projectForm);
+				assertEquals(4, settings.getPagesPerSheet());
+				assertEquals(3, settings.getFolioSections());
+				assertEquals(320.0 * 72 / 25.4, settings.getSheetWidth(), 0.0001);
+				assertEquals(450.0 * 72 / 25.4, settings.getSheetHeight(), 0.0001);
+				assertEquals(5.0 * 72 / 25.4, settings.getMarginTop(), 0.0001);
+				assertEquals(6.0 * 72 / 25.4, settings.getMarginRight(), 0.0001);
+				assertEquals(7.0 * 72 / 25.4, settings.getMarginBottom(), 0.0001);
+				assertEquals(8.0 * 72 / 25.4, settings.getMarginLeft(), 0.0001);
+				assertTrue(settings.isInvertedBack());
+				assertFalse(settings.isEqualFlyleaves());
+				assertTrue(settings.isFoldingGuides());
+				assertTrue(settings.isBleedEnabled());
+				assertEquals(4.0 * 72 / 25.4, settings.getBleed(), 0.0001);
+				assertTrue(settings.isGripperEnabled());
+				assertEquals(12.0 * 72 / 25.4, settings.getGripperWidth(), 0.0001);
+				assertEquals(ImpositionSettings.GripperEdge.TOP, settings.getGripperEdge());
+				assertTrue(settings.isRegistrationMarks());
+				assertTrue(settings.isCollationMarks());
+				assertTrue(settings.isCreepCompensation());
+				assertEquals(0.2 * 72 / 25.4, settings.getCreepPerSheet(), 0.0001);
+			});
+		} finally {
+			disposeForm(form);
+			disposeForm(reopened);
+			Files.deleteIfExists(source);
+			Files.deleteIfExists(projectPath);
 		}
 	}
 
