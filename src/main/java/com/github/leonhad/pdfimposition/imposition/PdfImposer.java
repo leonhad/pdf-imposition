@@ -6,6 +6,8 @@ import java.awt.geom.Rectangle2D;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 import org.apache.pdfbox.multipdf.LayerUtility;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -63,11 +65,19 @@ public final class PdfImposer {
 
 	public static PDDocument createImposedDocument(PDDocument sourceDocument, ImpositionSettings settings)
 			throws IOException {
+		return createImposedDocument(sourceDocument, settings, () -> false);
+	}
+
+	public static PDDocument createImposedDocument(PDDocument sourceDocument, ImpositionSettings settings,
+			BooleanSupplier cancelled) throws IOException {
 		if (sourceDocument == null || sourceDocument.getNumberOfPages() == 0) {
 			throw new IllegalArgumentException("The source PDF must contain at least one page.");
 		}
 		if (settings == null) {
 			throw new IllegalArgumentException("Imposition settings are required.");
+		}
+		if (cancelled == null) {
+			throw new IllegalArgumentException("A cancellation check is required.");
 		}
 
 		PDDocument outputDocument = new PDDocument();
@@ -75,6 +85,9 @@ public final class PdfImposer {
 			LayerUtility layerUtility = new LayerUtility(outputDocument);
 			ImpositionPlan plan = new ImpositionPlan(sourceDocument, layerUtility, settings);
 			for (int outputPageIndex = 0; outputPageIndex < plan.sheetCount * 2; outputPageIndex++) {
+				if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+					throw new CancellationException("Imposed PDF generation was cancelled.");
+				}
 				createImposedSheet(outputDocument, plan, outputPageIndex);
 			}
 			return outputDocument;

@@ -16,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -48,6 +49,19 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class MainFormWorkflowTest {
+
+	@Test
+	public void renderDpiHonorsDimensionLimitForOversizedPages() {
+		float dpi = MainForm.calculateRenderDpi(14_400, 14_400, 0, 1.0, 1.0);
+		assertTrue(dpi < 24);
+		assertTrue(14_400 * dpi / 72 <= 2048.01);
+
+		float rotatedDpi = MainForm.calculateRenderDpi(14_400, 720, 90, 2.0, 4.0);
+		assertTrue(14_400 * rotatedDpi / 72 <= 2048.01);
+
+		float userUnitDpi = MainForm.calculateRenderDpi(14_400, 720, 0, 10, 1.0, 1.0);
+		assertTrue(144_000 * userUnitDpi / 72 <= 2048.01);
+	}
 
 	@Test
 	public void impositionControlsBuildSettingsAndPaintFoldDiagrams() throws Exception {
@@ -199,6 +213,7 @@ public class MainFormWorkflowTest {
 			await(() -> field(form, "previewDocument", Object.class) != null
 					&& firstPageHasIcon(form));
 			SwingUtilities.invokeAndWait(() -> {
+				assertEquals(0, field(form, "pagesView", javax.swing.JPanel.class).getComponentCount());
 				JToggleButton previewButton = field(form, "previewImposedButton", JToggleButton.class);
 				assertTrue(previewButton.isSelected());
 				previewButton.doClick();
@@ -326,8 +341,8 @@ public class MainFormWorkflowTest {
 	}
 
 	private static boolean firstPageHasIcon(MainForm form) {
-		List<?> pageViews = field(form, "pageViews", List.class);
-		return !pageViews.isEmpty() && ((javax.swing.JLabel) pageViews.get(0)).getIcon() != null;
+		Map<?, ?> renderedPageCache = field(form, "renderedPageCache", Map.class);
+		return renderedPageCache.containsKey(0);
 	}
 
 	private static void awaitFile(Path file) throws Exception {

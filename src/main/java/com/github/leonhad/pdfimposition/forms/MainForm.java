@@ -35,14 +35,14 @@ import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -77,6 +77,7 @@ import javax.swing.JProgressBar;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSpinner;
+import javax.swing.Scrollable;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.JToolBar;
@@ -109,22 +110,27 @@ public class MainForm extends JFrame {
 	private static final String BASE_TITLE = "PDF Imposition";
 	private static final double MIN_ZOOM = 0.25;
 	private static final double MAX_ZOOM = 4.0;
-	private static final int MAX_RENDER_CACHE_PAGES = 12;
-	private static final double MAX_RENDER_DIMENSION = 3000.0;
+	private static final double MAX_RENDER_DIMENSION = 2048.0;
+	private static final long MAX_RENDER_CACHE_BYTES = 64L * 1024 * 1024;
+	private static final int MAX_BACKGROUND_QUEUE_SIZE = 16;
 
-	private final JPanel pagesView = new JPanel();
+	private final JPanel pagesView = new PageCanvas();
 	private final JScrollPane pageScrollPane = new JScrollPane(pagesView);
-	private final List<JLabel> pageViews = new ArrayList<>();
 	private final Map<Integer, Integer> renderingPages = new HashMap<>();
 	private final Map<Integer, PageImage> renderedPageCache = new HashMap<>();
 	private final Map<Integer, Long> renderedPageOrder = new HashMap<>();
+	private final Map<Integer, String> pageMessages = new HashMap<>();
+	private int[] pageTops = new int[0];
+	private int pageCanvasWidth;
+	private long renderedPageCacheBytes;
 	private long renderedPageOrderCounter;
 
-	private final transient ExecutorService renderExecutor = Executors.newSingleThreadExecutor(runnable -> {
-		Thread thread = new Thread(runnable, "pdf-page-renderer");
-		thread.setDaemon(true);
-		return thread;
-	});
+	private final transient ThreadPoolExecutor renderExecutor = new ThreadPoolExecutor(1, 1, 0,
+			TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(MAX_BACKGROUND_QUEUE_SIZE), runnable -> {
+				Thread thread = new Thread(runnable, "pdf-page-renderer");
+				thread.setDaemon(true);
+				return thread;
+			});
 	private final transient ReentrantReadWriteLock documentLock = new ReentrantReadWriteLock();
 
 	private final JLabel pageNumber = new JLabel("No PDF loaded");
@@ -189,6 +195,7 @@ public class MainForm extends JFrame {
 	private boolean generatingPreview;
 	private boolean applyingProjectSettings;
 	private final AtomicInteger previewRequestVersion = new AtomicInteger();
+	private transient Future<?> previewTask;
 	private final AtomicBoolean cancelPrintRequested = new AtomicBoolean();
 	private final AtomicReference<PrinterJob> activePrintJob = new AtomicReference<>();
 	private final transient PrintSettings printSettings = new PrintSettings();
@@ -222,16 +229,16 @@ public class MainForm extends JFrame {
 		initializePaperControls();
 		createPrintProgressDialog();
 		addPropertyChangeListener("graphicsConfiguration", event -> {
-			if (viewedDocument != null && !pageViews.isEmpty()) {
+			if (viewedDocument != null && viewedDocument.getNumberOfPages() > 0) {
 				rerenderVisiblePages();
 			}
 		});
 
-		pagesView.setLayout(new BoxLayout(pagesView, BoxLayout.Y_AXIS));
 		pageScrollPane.setPreferredSize(new Dimension(850, 460));
 		pageScrollPane.setMinimumSize(new Dimension(200, 120));
 		pageScrollPane.getVerticalScrollBar().setUnitIncrement(16);
 		pageScrollPane.getViewport().addMouseWheelListener(this::handleZoomWheel);
+		pagesView.addMouseWheelListener(this::handleZoomWheel);
 		pageScrollPane.getViewport().addChangeListener(event -> updateCurrentPageFromViewport());
 		bindPageNavigation(KeyEvent.VK_LEFT, -1);
 		bindPageNavigation(KeyEvent.VK_UP, -1);
@@ -692,11 +699,12 @@ public class MainForm extends JFrame {
 		zoomFactor = targetZoom;
 		fitToPagePending = fitToPage;
 		pagesView.removeAll();
-		pageViews.clear();
+		pageMessages.clear();
 		pageScrollPane.getViewport().setViewPosition(new Point(0, 0));
 		setTitle(BASE_TITLE + " - " + tabTitle);
 		if (viewedDocument.getNumberOfPages() == 0) {
-			pagesView.add(new JLabel("The PDF has no pages", SwingConstants.CENTER));
+			updatePageViewSizes();
+			pageMessages.put(-1, "The PDF has no pages");
 			pageNumber.setText("No pages");
 		} else {
 			createPageViews();
@@ -727,24 +735,47 @@ public class MainForm extends JFrame {
 		ImpositionSettings settings = createImpositionSettings();
 		PDDocument sourceDocument = document;
 		final int requestVersion = previewRequestVersion.incrementAndGet();
+		cancelPreviewTask();
 		final int pageToKeep = currentPage;
 		final double zoomToKeep = zoomFactor;
 		generatingPreview = true;
 		updatePageControls();
-		renderExecutor.execute(() -> {
-			PDDocument imposedDocument = null;
-			Exception failure = null;
-			try {
-				imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings);
-			} catch (Exception e) {
-				failure = e;
-			}
+		try {
+			previewTask = renderExecutor.submit(() -> {
+				PDDocument imposedDocument = null;
+				Exception failure = null;
+				try {
+					imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings,
+							() -> disposed || requestVersion != previewRequestVersion.get()
+									|| Thread.currentThread().isInterrupted());
+				} catch (java.util.concurrent.CancellationException e) {
+					return;
+				} catch (Exception e) {
+					failure = e;
+				}
 
-			PDDocument preview = imposedDocument;
-			Exception imposeFailure = failure;
-			SwingUtilities.invokeLater(() -> showImposedPreview(preview, imposeFailure, requestVersion,
-					preserveView, pageToKeep, zoomToKeep));
-		});
+				PDDocument preview = imposedDocument;
+				Exception imposeFailure = failure;
+				SwingUtilities.invokeLater(() -> showImposedPreview(preview, imposeFailure, requestVersion,
+						preserveView, pageToKeep, zoomToKeep));
+			});
+		} catch (RejectedExecutionException e) {
+			generatingPreview = false;
+			updatePageControls();
+			log.log(Level.WARNING, "Background queue is full; imposed preview was not started.", e);
+		}
+	}
+
+	private void cancelPreviewTask() {
+		Future<?> task = previewTask;
+		previewTask = null;
+		if (task == null) {
+			return;
+		}
+		task.cancel(true);
+		if (task instanceof Runnable runnable) {
+			renderExecutor.remove(runnable);
+		}
 	}
 
 	private void showImposedPreview(PDDocument imposedDocument, Exception imposeFailure, int requestVersion,
@@ -753,6 +784,7 @@ public class MainForm extends JFrame {
 			closeImposedDocument(imposedDocument);
 			return;
 		}
+		previewTask = null;
 		generatingPreview = false;
 		if (imposeFailure != null) {
 			closeImposedDocument(imposedDocument);
@@ -797,6 +829,7 @@ public class MainForm extends JFrame {
 
 	private void closeImposedPreview() {
 		previewRequestVersion.incrementAndGet();
+		cancelPreviewTask();
 		generatingPreview = false;
 		PDDocument oldPreview;
 		documentLock.writeLock().lock();
@@ -996,7 +1029,7 @@ public class MainForm extends JFrame {
 			imposedDocument.close();
 		} catch (IOException e) {
 			if (failure == null) {
-				return e;
+				return cancelled ? null : e;
 			}
 			failure.addSuppressed(e);
 		}
@@ -1032,9 +1065,52 @@ public class MainForm extends JFrame {
 		}
 		try {
 			renderExecutor.execute(() -> closeDocument(documentToClose));
-		} catch (RuntimeException e) {
-			closeDocument(documentToClose);
+		} catch (RejectedExecutionException e) {
+			deferDocumentClose(documentToClose);
 		}
+	}
+
+	private void deferDocumentClose(PDDocument documentToClose) {
+		AtomicBoolean closed = new AtomicBoolean();
+		Runnable closeTask = () -> {
+			if (closed.compareAndSet(false, true)) {
+				closeDocument(documentToClose);
+			}
+		};
+		Thread closer = new Thread(() -> {
+			boolean submitted = false;
+			while (!closed.get()) {
+				if (renderExecutor.isTerminated()) {
+					closeTask.run();
+					return;
+				}
+				if (renderExecutor.isShutdown()) {
+					try {
+						renderExecutor.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
+					} catch (InterruptedException interrupted) {
+						Thread.currentThread().interrupt();
+					}
+					closeTask.run();
+					return;
+				}
+				if (!submitted) {
+					try {
+						renderExecutor.execute(closeTask);
+						submitted = true;
+					} catch (RejectedExecutionException ignored) {
+						// Retry once the bounded queue has room.
+					}
+				}
+				try {
+					Thread.sleep(25);
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+					return;
+				}
+			}
+		}, "pdf-document-close");
+		closer.setDaemon(true);
+		closer.start();
 	}
 
 	private void bindPageNavigation(int keyCode, int pageDelta) {
@@ -1420,22 +1496,21 @@ public class MainForm extends JFrame {
 	}
 
 	private void showPage(int pageIndex, boolean scrollToTop) {
-		if (viewedDocument == null || pageIndex < 0 || pageIndex >= pageViews.size()) {
+		if (viewedDocument == null || pageIndex < 0 || pageIndex >= viewedDocument.getNumberOfPages()) {
 			return;
 		}
 
 		currentPage = pageIndex;
-		JLabel pageView = pageViews.get(pageIndex);
-		pageView.scrollRectToVisible(new Rectangle(0, 0, pageView.getWidth(), pageView.getHeight()));
 		if (scrollToTop) {
-			SwingUtilities.invokeLater(() -> pageScrollPane.getVerticalScrollBar().setValue(pageView.getY()));
+			int pageTop = getPageTop(pageIndex);
+			SwingUtilities.invokeLater(() -> pageScrollPane.getVerticalScrollBar().setValue(pageTop));
 		}
 		requestPageRender(pageIndex);
 		updatePageControls();
 	}
 
 	private void showPageFromField() {
-		if (viewedDocument == null || pageViews.isEmpty()) {
+		if (viewedDocument == null || viewedDocument.getNumberOfPages() == 0) {
 			return;
 		}
 		String text = pageNumberField.getText() == null ? "" : pageNumberField.getText().trim();
@@ -1453,31 +1528,26 @@ public class MainForm extends JFrame {
 
 	private void createPageViews() {
 		pagesView.removeAll();
-		pageViews.clear();
-		for (int pageIndex = 0; pageIndex < viewedDocument.getNumberOfPages(); pageIndex++) {
-			JLabel pageView = new JLabel("", SwingConstants.CENTER);
-			pageView.setBorder(BorderFactory.createEmptyBorder(8, 8, 16, 8));
-			pageView.setAlignmentX(Component.CENTER_ALIGNMENT);
-			pageView.addMouseWheelListener(this::handleZoomWheel);
-			pageViews.add(pageView);
-			pagesView.add(pageView);
-		}
+		pageMessages.clear();
 		updatePageViewSizes();
 	}
 
 	private void requestPageRender(int pageIndex) {
-		if (disposed || viewedDocument == null || pageIndex < 0 || pageIndex >= pageViews.size()) {
+		if (disposed || viewedDocument == null || pageIndex < 0
+				|| pageIndex >= viewedDocument.getNumberOfPages()) {
 			return;
 		}
 
-		JLabel pageView = pageViews.get(pageIndex);
 		double scale = getDisplayScale();
 		double zoom = zoomFactor;
 		PageImage cached = renderedPageCache.get(pageIndex);
 		if (cached != null && cached.matches(scale, zoom)) {
 			renderedPageOrder.put(pageIndex, ++renderedPageOrderCounter);
-			pageView.setText(null);
-			pageView.setIcon(cached.icon());
+			pageMessages.remove(pageIndex);
+			pagesView.repaint();
+			return;
+		}
+		if (pageMessages.getOrDefault(pageIndex, "").startsWith("Unable to render page ")) {
 			return;
 		}
 
@@ -1488,8 +1558,14 @@ public class MainForm extends JFrame {
 
 		PDFRenderer currentRenderer = viewedRenderer;
 		renderingPages.put(pageIndex, version);
-		pageView.setText("Loading page " + (pageIndex + 1) + "...");
-		renderExecutor.execute(() -> renderPage(pageIndex, version, scale, zoom, currentRenderer));
+		pageMessages.put(pageIndex, "Loading page " + (pageIndex + 1) + "...");
+		pagesView.repaint();
+		try {
+			renderExecutor.execute(() -> renderPage(pageIndex, version, scale, zoom, currentRenderer));
+		} catch (RejectedExecutionException e) {
+			renderingPages.remove(pageIndex, version);
+			pageMessages.remove(pageIndex);
+		}
 	}
 
 	private void renderPage(int pageIndex, int version, double scale, double zoom,
@@ -1515,8 +1591,12 @@ public class MainForm extends JFrame {
 
 		BufferedImage renderedImage = image;
 		Exception renderFailure = failure;
-		SwingUtilities.invokeLater(() -> applyRenderedPage(pageIndex, version, scale, zoom,
-				renderedImage, renderFailure));
+		SwingUtilities.invokeLater(() -> {
+			applyRenderedPage(pageIndex, version, scale, zoom, renderedImage, renderFailure);
+			if (!disposed) {
+				requestVisiblePages();
+			}
+		});
 	}
 
 	private void applyRenderedPage(int pageIndex, int version, double scale, double zoom,
@@ -1527,14 +1607,14 @@ public class MainForm extends JFrame {
 		if (disposed || viewedDocument == null || version != renderVersion.get()) {
 			return;
 		}
-		if (pageIndex < 0 || pageIndex >= pageViews.size()) {
+		if (pageIndex < 0 || viewedDocument == null || pageIndex >= viewedDocument.getNumberOfPages()) {
 			return;
 		}
 
-		JLabel pageView = pageViews.get(pageIndex);
 		if (renderFailure != null) {
 			log.log(Level.SEVERE, renderFailure.getMessage(), renderFailure);
-			pageView.setText("Unable to render page " + (pageIndex + 1));
+			pageMessages.put(pageIndex, "Unable to render page " + (pageIndex + 1));
+			pagesView.repaint();
 			showError(renderFailure.getMessage());
 			return;
 		}
@@ -1542,12 +1622,16 @@ public class MainForm extends JFrame {
 			return;
 		}
 
-		PageImage pageImage = new PageImage(new HiDpiImageIcon(renderedImage, scale), scale, zoom);
-		renderedPageCache.put(pageIndex, pageImage);
+		PageImage pageImage = new PageImage(new HiDpiImageIcon(renderedImage, scale), scale, zoom,
+				(long) renderedImage.getWidth() * renderedImage.getHeight() * 4);
+		PageImage previousImage = renderedPageCache.put(pageIndex, pageImage);
+		if (previousImage != null) {
+			renderedPageCacheBytes -= previousImage.byteSize();
+		}
+		renderedPageCacheBytes += pageImage.byteSize();
 		renderedPageOrder.put(pageIndex, ++renderedPageOrderCounter);
+		pageMessages.remove(pageIndex);
 		evictRenderedPages();
-		pageView.setText(null);
-		pageView.setIcon(pageImage.icon());
 		pagesView.revalidate();
 		pagesView.repaint();
 		updatePageControls();
@@ -1555,19 +1639,16 @@ public class MainForm extends JFrame {
 	}
 
 	private void requestVisiblePages() {
-		if (viewedDocument == null || pageViews.isEmpty()) {
+		if (viewedDocument == null || viewedDocument.getNumberOfPages() == 0) {
 			return;
 		}
 
 		Rectangle visibleArea = pageScrollPane.getViewport().getViewRect();
-		boolean requestedPage = false;
-		for (int pageIndex = 0; pageIndex < pageViews.size(); pageIndex++) {
-			if (pageViews.get(pageIndex).getBounds().intersects(visibleArea)) {
-				requestPageRender(pageIndex);
-				requestedPage = true;
-			}
+		int[] visiblePages = getVisiblePageRange(visibleArea);
+		for (int pageIndex = visiblePages[0]; pageIndex <= visiblePages[1]; pageIndex++) {
+			requestPageRender(pageIndex);
 		}
-		if (!requestedPage) {
+		if (visiblePages[0] < 0) {
 			requestPageRender(currentPage);
 		}
 		evictRenderedPages();
@@ -1576,10 +1657,7 @@ public class MainForm extends JFrame {
 	private void rerenderVisiblePages() {
 		renderVersion.incrementAndGet();
 		clearRenderState();
-		for (JLabel pageView : pageViews) {
-			pageView.setIcon(null);
-			pageView.setText("");
-		}
+		pageMessages.clear();
 		updatePageViewSizes();
 		pagesView.revalidate();
 		pagesView.repaint();
@@ -1588,17 +1666,15 @@ public class MainForm extends JFrame {
 	}
 
 	private void updateCurrentPageFromViewport() {
-		if (pageViews.isEmpty()) {
+		if (viewedDocument == null || viewedDocument.getNumberOfPages() == 0) {
 			return;
 		}
 
 		Rectangle visibleArea = pageScrollPane.getViewport().getViewRect();
-		int firstVisiblePage = -1;
-		for (int pageIndex = 0; pageIndex < pageViews.size(); pageIndex++) {
-			if (pageViews.get(pageIndex).getBounds().intersects(visibleArea)) {
-				if (firstVisiblePage < 0) {
-					firstVisiblePage = pageIndex;
-				}
+		int[] visiblePages = getVisiblePageRange(visibleArea);
+		int firstVisiblePage = visiblePages[0];
+		if (firstVisiblePage >= 0) {
+			for (int pageIndex = visiblePages[0]; pageIndex <= visiblePages[1]; pageIndex++) {
 				requestPageRender(pageIndex);
 			}
 		}
@@ -1613,62 +1689,82 @@ public class MainForm extends JFrame {
 		renderingPages.clear();
 		renderedPageCache.clear();
 		renderedPageOrder.clear();
+		renderedPageCacheBytes = 0;
 		renderedPageOrderCounter = 0;
+		pagesView.repaint();
 	}
 
 	private float calculateRenderDpi(int pageIndex, double scale, double zoom) {
-		double dpi = 100 * scale * zoom;
 		if (viewedDocument != null && pageIndex >= 0 && pageIndex < viewedDocument.getNumberOfPages()) {
 			var page = viewedDocument.getPage(pageIndex);
-			double width = page.getCropBox().getWidth();
-			double height = page.getCropBox().getHeight();
-			if (page.getRotation() == 90 || page.getRotation() == 270) {
-				double temp = width;
-				width = height;
-				height = temp;
-			}
-			double maxDimension = Math.max(width, height) * dpi / 72.0;
-			if (maxDimension > MAX_RENDER_DIMENSION) {
-				dpi = dpi * MAX_RENDER_DIMENSION / maxDimension;
-			}
+			return calculateRenderDpi(page.getCropBox().getWidth(), page.getCropBox().getHeight(),
+					page.getRotation(), page.getUserUnit(), scale, zoom);
 		}
-		return (float) Math.clamp(dpi, 24.0, 600.0);
+		return (float) Math.clamp(100 * scale * zoom, 24.0, 600.0);
+	}
+
+	static float calculateRenderDpi(double width, double height, int rotation, double scale, double zoom) {
+		return calculateRenderDpi(width, height, rotation, 1, scale, zoom);
+	}
+
+	static float calculateRenderDpi(double width, double height, int rotation, double userUnit,
+									 double scale, double zoom) {
+		if (rotation == 90 || rotation == 270) {
+			double temp = width;
+			width = height;
+			height = temp;
+		}
+		double dpi = Math.clamp(100 * scale * zoom, 24.0, 600.0);
+		double maxDimension = Math.max(width, height) * userUnit;
+		if (Double.isFinite(maxDimension) && maxDimension > 0) {
+			dpi = Math.min(dpi, MAX_RENDER_DIMENSION * 72.0 / maxDimension);
+		}
+		return (float) dpi;
 	}
 
 	private void evictRenderedPages() {
-		if (renderedPageCache.size() <= MAX_RENDER_CACHE_PAGES || pageViews.isEmpty()) {
+		if (renderedPageCacheBytes <= MAX_RENDER_CACHE_BYTES) {
 			return;
 		}
 		Rectangle visibleArea = pageScrollPane.getViewport().getViewRect();
-		while (renderedPageCache.size() > MAX_RENDER_CACHE_PAGES) {
-			int candidate = -1;
-			long oldest = Long.MAX_VALUE;
-			for (Integer pageIndex : renderedPageCache.keySet()) {
-				if (pageIndex == currentPage || isPageVisible(pageIndex, visibleArea)) {
-					continue;
-				}
-				long order = renderedPageOrder.getOrDefault(pageIndex, Long.MIN_VALUE);
-				if (order < oldest) {
-					oldest = order;
-					candidate = pageIndex;
-				}
+		while (renderedPageCacheBytes > MAX_RENDER_CACHE_BYTES && !renderedPageCache.isEmpty()) {
+			int candidate = findOldestCachedPage(visibleArea, true);
+			if (candidate < 0) {
+				candidate = findOldestCachedPage(visibleArea, false);
 			}
 			if (candidate < 0) {
 				return;
 			}
-			renderedPageCache.remove(candidate);
+			PageImage removed = renderedPageCache.remove(candidate);
+			renderedPageCacheBytes -= removed.byteSize();
 			renderedPageOrder.remove(candidate);
-			if (candidate < pageViews.size()) {
-				JLabel pageView = pageViews.get(candidate);
-				pageView.setIcon(null);
-				pageView.setText("Page " + (candidate + 1));
+			pageMessages.put(candidate, "Page " + (candidate + 1));
+		}
+		pagesView.repaint();
+	}
+
+	private int findOldestCachedPage(Rectangle visibleArea, boolean skipVisible) {
+		int candidate = -1;
+		long oldest = Long.MAX_VALUE;
+		for (Integer pageIndex : renderedPageCache.keySet()) {
+			if (skipVisible && (pageIndex == currentPage || isPageVisible(pageIndex, visibleArea))) {
+				continue;
+			}
+			long order = renderedPageOrder.getOrDefault(pageIndex, Long.MIN_VALUE);
+			if (order < oldest) {
+				oldest = order;
+				candidate = pageIndex;
 			}
 		}
+		return candidate;
 	}
 
 	private boolean isPageVisible(int pageIndex, Rectangle visibleArea) {
-		return pageIndex >= 0 && pageIndex < pageViews.size()
-				&& pageViews.get(pageIndex).getBounds().intersects(visibleArea);
+		if (pageIndex < 0 || pageIndex + 1 >= pageTops.length) {
+			return false;
+		}
+		return new Rectangle(0, pageTops[pageIndex], Math.max(1, pageCanvasWidth),
+				Math.max(1, pageTops[pageIndex + 1] - pageTops[pageIndex])).intersects(visibleArea);
 	}
 
 	private void updatePageControls() {
@@ -1712,8 +1808,8 @@ public class MainForm extends JFrame {
 		zoomOutButton.setEnabled(zoomFactor > MIN_ZOOM);
 		zoomInButton.setEnabled(zoomFactor < MAX_ZOOM);
 		zoom100Button.setEnabled(zoomFactor != 1.0);
-		fitPageButton.setEnabled(!pageViews.isEmpty());
-		fitWidthButton.setEnabled(!pageViews.isEmpty());
+		fitPageButton.setEnabled(hasView);
+		fitWidthButton.setEnabled(hasView);
 		zoomOutMenuItem.setEnabled(zoomOutButton.isEnabled());
 		zoomInMenuItem.setEnabled(zoomInButton.isEnabled());
 		zoom100MenuItem.setEnabled(zoom100Button.isEnabled());
@@ -1759,39 +1855,37 @@ public class MainForm extends JFrame {
 	}
 
 	private void fitPageToViewport() {
-		if (currentPage >= pageViews.size() || pageViews.get(currentPage).getIcon() == null) {
+		PageImage pageImage = renderedPageCache.get(currentPage);
+		if (viewedDocument == null || pageImage == null) {
 			return;
 		}
 
-		JLabel pageView = pageViews.get(currentPage);
 		Dimension viewportSize = pageScrollPane.getViewport().getExtentSize();
-		Dimension insets = new Dimension(pageView.getInsets().left + pageView.getInsets().right,
-				pageView.getInsets().top + pageView.getInsets().bottom);
+		Dimension insets = new Dimension(16, 24);
 		int availableWidth = viewportSize.width - insets.width;
 		int availableHeight = viewportSize.height - insets.height;
 		if (availableWidth <= 0 || availableHeight <= 0) {
 			return;
 		}
 
-		double widthScale = (double) availableWidth / pageView.getIcon().getIconWidth();
-		double heightScale = (double) availableHeight / pageView.getIcon().getIconHeight();
+		double widthScale = (double) availableWidth / pageImage.icon().getIconWidth();
+		double heightScale = (double) availableHeight / pageImage.icon().getIconHeight();
 		setZoomFactor(zoomFactor * Math.min(widthScale, heightScale));
 	}
 
 	private void fitWidthToViewport() {
-		if (currentPage >= pageViews.size() || pageViews.get(currentPage).getIcon() == null) {
+		PageImage pageImage = renderedPageCache.get(currentPage);
+		if (viewedDocument == null || pageImage == null) {
 			return;
 		}
 
-		JLabel pageView = pageViews.get(currentPage);
-		Insets insets = pageView.getInsets();
 		int availableWidth = pageScrollPane.getViewport().getExtentSize().width
-				- insets.left - insets.right;
+				- 16;
 		if (availableWidth <= 0) {
 			return;
 		}
 
-		double widthScale = (double) availableWidth / pageView.getIcon().getIconWidth();
+		double widthScale = (double) availableWidth / pageImage.icon().getIconWidth();
 		setZoomFactor(zoomFactor * widthScale);
 	}
 
@@ -1799,7 +1893,7 @@ public class MainForm extends JFrame {
 		if (!fitToPagePending) {
 			return;
 		}
-		if (currentPage >= pageViews.size() || pageViews.get(currentPage).getIcon() == null) {
+		if (!renderedPageCache.containsKey(currentPage)) {
 			return;
 		}
 		fitToPagePending = false;
@@ -1851,54 +1945,115 @@ public class MainForm extends JFrame {
 		savingImposed = true;
 		updatePageControls();
 		PDDocument sourceDocument = document;
-		renderExecutor.execute(() -> {
-			Exception failure = null;
-			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
-				imposedDocument.save(outputFile);
-			} catch (Exception e) {
-				failure = e;
-			}
+		try {
+			renderExecutor.execute(() -> {
+				Exception failure = null;
+				try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
+					imposedDocument.save(outputFile);
+				} catch (Exception e) {
+					failure = e;
+				}
 
-			Exception saveFailure = failure;
-			SwingUtilities.invokeLater(() -> {
-				savingImposed = false;
-				updatePageControls();
-				if (disposed) {
-					return;
-				}
-				if (saveFailure != null) {
-					log.log(Level.SEVERE, saveFailure.getMessage(), saveFailure);
-					showError(saveFailure.getMessage());
-				} else {
-					JOptionPane.showMessageDialog(this, "Saved imposed PDF to " + outputFile,
-							getTitle(), JOptionPane.INFORMATION_MESSAGE);
-				}
+				Exception saveFailure = failure;
+				SwingUtilities.invokeLater(() -> {
+					savingImposed = false;
+					updatePageControls();
+					if (disposed) {
+						return;
+					}
+					if (saveFailure != null) {
+						log.log(Level.SEVERE, saveFailure.getMessage(), saveFailure);
+						showError(saveFailure.getMessage());
+					} else {
+						JOptionPane.showMessageDialog(this, "Saved imposed PDF to " + outputFile,
+								getTitle(), JOptionPane.INFORMATION_MESSAGE);
+					}
+				});
 			});
-		});
+		} catch (RejectedExecutionException e) {
+			savingImposed = false;
+			updatePageControls();
+			showError("Background processing is busy. Please try saving again shortly.");
+		}
 	}
 
 	private void updatePageViewSizes() {
 		if (viewedDocument == null) {
+			pageTops = new int[0];
+			pageCanvasWidth = 0;
 			return;
 		}
 
-		for (int pageIndex = 0; pageIndex < pageViews.size(); pageIndex++) {
-			var page = viewedDocument.getPage(pageIndex);
-			double pageWidth = page.getCropBox().getWidth();
-			double pageHeight = page.getCropBox().getHeight();
-			if (page.getRotation() == 90 || page.getRotation() == 270) {
-				double temp = pageWidth;
-				pageWidth = pageHeight;
-				pageHeight = temp;
-			}
-
-			JLabel pageView = pageViews.get(pageIndex);
-			int insetWidth = pageView.getInsets().left + pageView.getInsets().right;
-			int insetHeight = pageView.getInsets().top + pageView.getInsets().bottom;
-			int width = (int) Math.round(pageWidth * 100 / 72 * zoomFactor);
-			int height = (int) Math.round(pageHeight * 100 / 72 * zoomFactor);
-			pageView.setPreferredSize(new Dimension(width + insetWidth, height + insetHeight));
+		int pageCount = viewedDocument.getNumberOfPages();
+		pageTops = new int[pageCount + 1];
+		pageCanvasWidth = 1;
+		for (int pageIndex = 0; pageIndex < pageCount; pageIndex++) {
+			PageDisplaySize size = getPageDisplaySize(pageIndex);
+			pageCanvasWidth = Math.max(pageCanvasWidth, size.width() + 16);
+			long nextTop = (long) pageTops[pageIndex] + size.height() + 24L;
+			pageTops[pageIndex + 1] = (int) Math.min(Integer.MAX_VALUE, nextTop);
 		}
+		pagesView.revalidate();
+		pagesView.repaint();
+	}
+
+	private PageDisplaySize getPageDisplaySize(int pageIndex) {
+		var page = viewedDocument.getPage(pageIndex);
+		double width = page.getCropBox().getWidth() * page.getUserUnit();
+		double height = page.getCropBox().getHeight() * page.getUserUnit();
+		if (page.getRotation() == 90 || page.getRotation() == 270) {
+			double temp = width;
+			width = height;
+			height = temp;
+		}
+		return new PageDisplaySize(toDisplayDimension(width), toDisplayDimension(height));
+	}
+
+	private int toDisplayDimension(double points) {
+		double pixels = points * 100 / 72 * zoomFactor;
+		if (Double.isNaN(pixels) || pixels <= 0) {
+			return 1;
+		}
+		if (pixels >= Integer.MAX_VALUE - 32.0) {
+			return Integer.MAX_VALUE - 32;
+		}
+		return Math.max(1, (int) Math.round(pixels));
+	}
+
+	private int getPageTop(int pageIndex) {
+		if (pageIndex < 0 || pageIndex + 1 >= pageTops.length) {
+			return 0;
+		}
+		return pageTops[pageIndex];
+	}
+
+	private int[] getVisiblePageRange(Rectangle visibleArea) {
+		int pageCount = pageTops.length - 1;
+		if (pageCount <= 0 || visibleArea == null || visibleArea.height <= 0) {
+			return new int[] {-1, -1};
+		}
+		int top = Math.max(0, visibleArea.y);
+		long requestedBottom = (long) visibleArea.y + visibleArea.height;
+		int bottom = (int) Math.min(pageTops[pageCount], requestedBottom);
+		if (bottom <= top) {
+			return new int[] {-1, -1};
+		}
+		int low = 0;
+		int high = pageCount;
+		while (low < high) {
+			int middle = (low + high) >>> 1;
+			if (pageTops[middle + 1] <= top) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+		int first = low;
+		int last = first - 1;
+		while (last + 1 < pageCount && pageTops[last + 1] < bottom) {
+			last++;
+		}
+		return first < pageCount && last >= first ? new int[] {first, last} : new int[] {-1, -1};
 	}
 
 
@@ -1919,6 +2074,8 @@ public class MainForm extends JFrame {
 		if (!disposed) {
 			disposed = true;
 			renderVersion.incrementAndGet();
+			previewRequestVersion.incrementAndGet();
+			cancelPreviewTask();
 			clearRenderState();
 			PDDocument documentToClose;
 			PDDocument previewToClose;
@@ -1945,8 +2102,13 @@ public class MainForm extends JFrame {
 				Thread.currentThread().interrupt();
 				renderExecutor.shutdownNow();
 			}
-			closeDocument(documentToClose);
-			closeDocument(previewToClose);
+			if (renderExecutor.isTerminated()) {
+				closeDocument(documentToClose);
+				closeDocument(previewToClose);
+			} else {
+				deferDocumentClose(documentToClose);
+				deferDocumentClose(previewToClose);
+			}
 		}
 		super.dispose();
 	}
@@ -1962,9 +2124,87 @@ public class MainForm extends JFrame {
 		}
 	}
 
-	private record PageImage(HiDpiImageIcon icon, double scale, double zoom) {
+	private record PageImage(HiDpiImageIcon icon, double scale, double zoom, long byteSize) {
 		private boolean matches(double requestedScale, double requestedZoom) {
 			return Double.compare(scale, requestedScale) == 0 && Double.compare(zoom, requestedZoom) == 0;
+		}
+	}
+
+	private record PageDisplaySize(int width, int height) {
+	}
+
+	private final class PageCanvas extends JPanel implements Scrollable {
+		@Override
+		public Dimension getPreferredSize() {
+			return new Dimension(pageCanvasWidth, pageTops == null || pageTops.length == 0
+					? 1 : Math.max(1, pageTops[pageTops.length - 1]));
+		}
+
+		@Override
+		protected void paintComponent(Graphics graphics) {
+			super.paintComponent(graphics);
+			if (viewedDocument == null || viewedDocument.getNumberOfPages() == 0) {
+				paintCenteredMessage(graphics, pageMessages.get(-1), getWidth() / 2, Math.max(20, getHeight() / 2));
+				return;
+			}
+
+			Rectangle clip = graphics.getClipBounds();
+			int[] visiblePages = getVisiblePageRange(clip);
+			for (int pageIndex = visiblePages[0]; pageIndex >= 0 && pageIndex <= visiblePages[1]; pageIndex++) {
+				int pageTop = getPageTop(pageIndex);
+				if (pageTop > Integer.MAX_VALUE - 32) {
+					continue;
+				}
+				PageDisplaySize size = getPageDisplaySize(pageIndex);
+				PageImage image = renderedPageCache.get(pageIndex);
+				if (image != null) {
+					int iconX = (getWidth() - size.width()) / 2 + 8
+							+ (size.width() - image.icon().getIconWidth()) / 2;
+					int iconY = pageTop + 8 + (size.height() - image.icon().getIconHeight()) / 2;
+					image.icon().paintIcon(this, graphics, iconX, iconY);
+				} else {
+					String message = pageMessages.get(pageIndex);
+					if (message != null) {
+						paintCenteredMessage(graphics, message, getWidth() / 2,
+								pageTop + 8 + size.height() / 2);
+					}
+				}
+			}
+		}
+
+		private void paintCenteredMessage(Graphics graphics, String message, int centerX, int centerY) {
+			if (message == null) {
+				return;
+			}
+			FontMetrics metrics = graphics.getFontMetrics();
+			graphics.setColor(getForeground());
+			graphics.drawString(message, centerX - metrics.stringWidth(message) / 2,
+					centerY + (metrics.getAscent() - metrics.getDescent()) / 2);
+		}
+
+		@Override
+		public Dimension getPreferredScrollableViewportSize() {
+			return new Dimension(850, 460);
+		}
+
+		@Override
+		public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+			return 16;
+		}
+
+		@Override
+		public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+			return orientation == SwingConstants.VERTICAL ? visibleRect.height : visibleRect.width;
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportWidth() {
+			return true;
+		}
+
+		@Override
+		public boolean getScrollableTracksViewportHeight() {
+			return false;
 		}
 	}
 

@@ -3,6 +3,8 @@ package com.github.leonhad.pdfimposition;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -64,6 +66,16 @@ public class PdfImposerTest {
 			try (PDDocument imposedDocument = PdfImposer.createImposedDocument(sourceDocument, settings)) {
 				assertEquals(2, imposedDocument.getNumberOfPages());
 			}
+		}
+	}
+
+	@Test(expected = CancellationException.class)
+	public void cancelsImposedDocumentGenerationBetweenSheets() throws Exception {
+		try (PDDocument sourceDocument = new PDDocument()) {
+			addColorPage(sourceDocument, Color.RED, false);
+			AtomicInteger checks = new AtomicInteger();
+			PdfImposer.createImposedDocument(sourceDocument, ImpositionSettings.builder().build(),
+					() -> checks.incrementAndGet() > 1);
 		}
 	}
 
