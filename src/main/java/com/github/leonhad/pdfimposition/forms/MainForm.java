@@ -323,7 +323,12 @@ public class MainForm extends JFrame {
 		add(content, BorderLayout.CENTER);
 
 		if (args != null && args.length > 0 && !args[0].isBlank()) {
-			loadPdf(args[0]);
+			String startupPath = args[0];
+			if (startupPath.toLowerCase(Locale.ROOT).endsWith(".ipp")) {
+				loadProject(Path.of(startupPath));
+			} else {
+				loadPdf(startupPath);
+			}
 		}
 
 		pack();

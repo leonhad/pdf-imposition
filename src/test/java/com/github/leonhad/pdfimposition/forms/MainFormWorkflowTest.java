@@ -131,7 +131,7 @@ public class MainFormWorkflowTest {
 	public void savesAndOpensProjectWithRelativePdfAndRestoredOptions() throws Exception {
 		Assume.assumeFalse(GraphicsEnvironment.isHeadless());
 		Path source = createPdf(3);
-		Path projectPath = Path.of("target", "main-form-project-test-" + System.nanoTime() + ".ipp")
+		Path projectPath = Path.of("target", "main-form-project-test-" + System.nanoTime() + ".IPP")
 				.toAbsolutePath();
 		MainForm form = createForm(new String[] {source.toString()});
 		MainForm reopened = null;
@@ -168,9 +168,8 @@ public class MainFormWorkflowTest {
 			assertEquals(source.getFileName().toString(), project.pdfPath());
 			disposeForm(form);
 
-			reopened = createForm(new String[0]);
+			reopened = createForm(new String[] {projectPath.toString()});
 			MainForm projectForm = reopened;
-			SwingUtilities.invokeAndWait(() -> invoke(projectForm, "loadProject", new Class<?>[] {Path.class}, projectPath));
 			SwingUtilities.invokeAndWait(() -> {
 				assertEquals(source.toAbsolutePath().normalize(), field(projectForm, "sourcePath", Path.class));
 				ImpositionSettings settings = createSettings(projectForm);
